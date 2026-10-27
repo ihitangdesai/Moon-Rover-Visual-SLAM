@@ -13,17 +13,23 @@ class RobustTriangulator:
     """Robust triangulation with proper validation and scaling."""
 
     def __init__(self, left_cahv: CAHVCamera, right_cahv: CAHVCamera,
-                 adaptive_params: DatasetAdaptiveParameters):
+                 adaptive_params: DatasetAdaptiveParameters, backend: str = "manual"):
         self.left_cahv = left_cahv
         self.right_cahv = right_cahv
         self.params = adaptive_params
+        if backend not in ('manual','gtsam'):
+            raise ValueError('Triangulation backend must be manual or gtsam')
+        self.backend = backend
+        self.last_error = None
 
         # Calculate baseline in millimeters
         baseline_vec = (np.array(right_cahv.C) - np.array(left_cahv.C))
         self.baseline_mm = np.linalg.norm(baseline_vec)
 
         from visual_slam import GTSAM_AVAILABLE
-        if GTSAM_AVAILABLE:
+        if backend == 'gtsam':
+            if not GTSAM_AVAILABLE:
+                raise ImportError('Explicit GTSAM triangulation requested but unavailable')
             self.left_camera = left_cahv.to_gtsam_camera()
             self.right_camera = right_cahv.to_gtsam_camera()
             print("GTSAM triangulation initialized")
@@ -32,18 +38,9 @@ class RobustTriangulator:
 
     def triangulate_point_robust(self, left_point: np.ndarray, right_point: np.ndarray) -> Optional[np.ndarray]:
         """Robust triangulation with proper validation."""
-        from visual_slam import GTSAM_AVAILABLE
-
-        if GTSAM_AVAILABLE:
-            point_3d = self._triangulate_gtsam(left_point, right_point)
-            if point_3d is not None:
-                return point_3d  # Keep in mm
-
-        point_3d = self._triangulate_manual(left_point, right_point)
-        if point_3d is not None:
-            return point_3d  # Keep in mm
-
-        return None
+        if self.backend == 'gtsam':
+            return self._triangulate_gtsam(left_point, right_point)
+        return self._triangulate_manual(left_point, right_point)
 
     def _triangulate_gtsam(self, left_point: np.ndarray, right_point: np.ndarray) -> Optional[np.ndarray]:
         """GTSAM triangulation with robust validation."""
@@ -71,7 +68,7 @@ class RobustTriangulator:
                 return point_coords
 
         except Exception as e:
-            pass
+            self.last_error = str(e)
 
         return None
 
@@ -128,8 +125,8 @@ class RobustTriangulator:
             min_depth = float(self.params.get_param('triangulation_min_depth_mm'))
             max_depth = float(self.params.get_param('triangulation_max_depth_mm'))
 
-            left_depth = float(np.dot(point_3d - self.left_cahv.C, self.left_cahv.A))
-            right_depth = float(np.dot(point_3d - self.right_cahv.C, self.right_cahv.A))
+            left_depth = float(np.dot(point_3d - self.left_cahv.C, self.left_cahv.A) / np.linalg.norm(self.left_cahv.A))
+            right_depth = float(np.dot(point_3d - self.right_cahv.C, self.right_cahv.A) / np.linalg.norm(self.right_cahv.A))
 
             if left_depth < min_depth or left_depth > max_depth:
                 return False

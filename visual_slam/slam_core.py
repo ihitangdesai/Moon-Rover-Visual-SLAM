@@ -10,6 +10,7 @@ import time
 from typing import Tuple, List, Dict, Optional
 
 from visual_slam.data_structures import CAHVCamera
+from visual_slam.geometry import rigid_transform, convert_increment
 from visual_slam.config import DatasetAdaptiveParameters
 from visual_slam.triangulation import RobustTriangulator
 from visual_slam.correspondence_validation import Enhanced3DCorrespondenceFinder
@@ -22,7 +23,8 @@ class ImprovedVisualSLAM:
     """Improved Visual SLAM System with working parameters and PnP comparison"""
 
     def __init__(self, left_cahv: Dict, right_cahv: Dict, show_lines: bool = False,
-                 output_dir=None, initial_pose: np.ndarray = None):
+                 output_dir=None, initial_pose: np.ndarray = None,
+                 triangulation_backend="manual", T_body_left=None, extrinsic_provenance=None):
         """Initialize improved Visual SLAM system."""
 
         self.left_camera = CAHVCamera(
@@ -36,7 +38,7 @@ class ImprovedVisualSLAM:
 
         self.adaptive_params = DatasetAdaptiveParameters(left_cahv, right_cahv)
 
-        self.triangulator = RobustTriangulator(self.left_camera, self.right_camera, self.adaptive_params)
+        self.triangulator = RobustTriangulator(self.left_camera, self.right_camera, self.adaptive_params, backend=triangulation_backend)
         self.correspondence_finder = Enhanced3DCorrespondenceFinder(self.adaptive_params)
         self.temporal_matcher = SmartTemporalMatcher(self.adaptive_params)
         self.asift = OptimizedASIFTMatcher(self.adaptive_params)
@@ -46,13 +48,14 @@ class ImprovedVisualSLAM:
 
         self.show_lines = show_lines
 
-        # Initialize pose — use provided initial_pose (world frame) if given,
-        # otherwise start at identity (body frame = world frame at t=0).
-        if initial_pose is not None:
-            self.current_pose = np.array(initial_pose, dtype=np.float64)
-        else:
-            self.current_pose = np.eye(4)
-            self.current_pose[:3, 3] = np.array(left_cahv['C']) / 1000.0
+        # F is the CAHV rig reference. Default output tracks the left optical
+        # centre in its initial optical frame. No guessed body axes or lever arm.
+        self.T_F_left = self.left_camera.optical_pose()
+        self.T_body_left = None if T_body_left is None else rigid_transform(T_body_left)
+        self.T_output_F = (np.eye(4) if T_body_left is None else self.T_body_left) @ np.linalg.inv(self.T_F_left)
+        self.pose_frame = 'left_optical_camera' if T_body_left is None else 'body'
+        self.extrinsic_provenance = extrinsic_provenance
+        self.current_pose = np.eye(4) if initial_pose is None else rigid_transform(initial_pose)
         self.trajectory = [self.current_pose.copy()]
         self.frame_results = []
 
@@ -230,7 +233,7 @@ class ImprovedVisualSLAM:
             return fail('invalid_input', str(exc))
 
     def estimate_pose_change_pnp(self, points_3d_t, correspondence_info, left_kp_t1):
-        """Preserve inverse-PnP convention; general CAHV conversion remains unresolved."""
+        """Return ^F_previous T_F_next in metres, inverse of raw Kabsch."""
         method = 'pnp_ransac'
         fail = lambda status, reason='': self._pose_failure(status, method, reason)
         try:
@@ -245,8 +248,12 @@ class ImprovedVisualSLAM:
             if not self._valid_geometry(obj):
                 return fail('degenerate_geometry')
             required = self._required_support(len(obj))
+            K = self.camera_matrix.copy()
+            image_solver = image.copy()
+            image_solver[:,0] -= K[0,1]/K[1,1]*(image[:,1]-K[1,2])
+            K[0,1] = 0.
             ok, rv, tv, inliers = cv.solvePnPRansac(obj.reshape(-1, 1, 3),
-                image.reshape(-1, 1, 2), self.camera_matrix, self.dist_coeffs,
+                image_solver.reshape(-1, 1, 2), K, self.dist_coeffs,
                 iterationsCount=1000, reprojectionError=8., confidence=.99)
             if not ok or inliers is None or len(np.unique(inliers)) < required:
                 return fail('rejected_estimate', 'PnP has insufficient consensus')
@@ -256,15 +263,23 @@ class ImprovedVisualSLAM:
             t = np.asarray(tv).reshape(3)
             if not self._valid_motion(t, R):
                 return fail('numerical_failure')
-            projected, _ = cv.projectPoints(obj, rv, tv, self.camera_matrix, self.dist_coeffs)
-            errors = np.linalg.norm(image - projected.reshape(-1, 2), axis=1)
+            projected, _ = cv.projectPoints(obj, rv, tv, K, self.dist_coeffs)
+            projected = projected.reshape(-1,2)
+            projected[:,0] += self.camera_matrix[0,1]/K[1,1]*(projected[:,1]-K[1,2])
+            errors = np.linalg.norm(image - projected, axis=1)
             depth = (obj @ R.T + t)[:, 2]
             mask = np.isfinite(errors) & (errors < 8.) & (depth > 0)
             if int(mask.sum()) < required:
                 return fail('rejected_estimate', 'Reprojection/cheirality support insufficient')
             if not self._valid_geometry(obj[mask]):
                 return fail('degenerate_geometry')
-            rel_R, rel_t = R.T, -R.T @ t
+            # P = ^Cnext T_Fprev. P^-1 alone includes the camera extrinsic.
+            # Delta_F = P^-1 (^F T_C)^-1; this matches inverse raw Kabsch.
+            inverse = np.eye(4)
+            inverse[:3,:3], inverse[:3,3] = R.T, -R.T @ t
+            E = self.left_camera.optical_pose()
+            delta = inverse @ np.linalg.inv(E)
+            rel_R, rel_t = delta[:3,:3], delta[:3,3]
             mean = float(errors[mask].mean())
             return rel_t, rel_R, {'status': 'success', 'method': method,
                 'motion_state': self._motion_state(rel_t, rel_R),
@@ -324,7 +339,7 @@ class ImprovedVisualSLAM:
 
         trajectory remains the connected initial prefix for legacy consumers.
         pose_records is authoritative for ALL segments; each pose maps the
-        legacy assumed rig/body frame into that segment's own reference frame.
+        declared pose_frame into that segment's own reference frame.
         No transform between disconnected segments is estimated or implied.
         """
         info = dict(frame_info or {})
@@ -504,25 +519,18 @@ class ImprovedVisualSLAM:
                     translation, rotation, pose_summary = translation_kabsch, rotation_kabsch, pose_summary_kabsch
                     chosen_method = "Kabsch+RANSAC"
 
-                # Legacy assumed frame conversion retained in Phase 3A.
-                # Physical camera/body extrinsics are NOT verified. Do not use
-                # these poses as calibrated body-frame GT accuracy evidence.
-                _R_cahv_to_body = np.array([[0., 0., 1.],
-                                            [0., 1., 0.],
-                                            [-1., 0., 0.]])
-                _T_cahv = np.eye(4)
-                _T_cahv[:3, :3] = rotation
-                _T_cahv[:3, 3] = translation
+                delta_rig = np.eye(4)
+                delta_rig[:3,:3], delta_rig[:3,3] = rotation, translation
                 if chosen_method == "Kabsch+RANSAC":
-                    _T_cahv = np.linalg.inv(_T_cahv)
-                # Express in rover body frame
-                transform = np.eye(4)
-                transform[:3, :3] = _R_cahv_to_body @ _T_cahv[:3, :3] @ _R_cahv_to_body.T
-                transform[:3, 3] = _R_cahv_to_body @ _T_cahv[:3, 3]
+                    delta_rig = np.linalg.inv(delta_rig)
+                transform = convert_increment(delta_rig,self.T_output_F)
 
                 self.current_pose = self.current_pose @ transform
                 self.trajectory.append(self.current_pose.copy())
 
+                # Public motion diagnostics describe the increment actually
+                # integrated. Raw estimator transforms remain in pose_comparison.
+                translation, rotation = transform[:3,3], transform[:3,:3]
                 translation_norm = float(np.linalg.norm(translation))
                 rotation_angle = float(np.arccos(np.clip((np.trace(rotation) - 1) / 2, -1, 1)) * 180 / np.pi)
 
@@ -567,6 +575,8 @@ class ImprovedVisualSLAM:
                         'yaw': float(euler_angles[2] * 180 / np.pi)
                     },
                     'transformation_matrix': transform,
+                    'pose_frame': self.pose_frame,
+                    'motion_convention': 'T_output_prev_output_next',
                     'current_pose': self.current_pose,
                     'translation_magnitude_m': translation_norm,
                     'rotation_angle_deg': rotation_angle,
@@ -696,7 +706,7 @@ class ImprovedVisualSLAM:
 
         # Plot trajectory line
         ax.plot(positions[:, 0], positions[:, 1], positions[:, 2],
-               'b-', linewidth=2, alpha=0.8, label='Rover Path')
+               'b-', linewidth=2, alpha=0.8, label=f'{self.pose_frame} path')
 
         # Plot poses as points with different colors for start/end
         colors = ['green'] + ['blue'] * (len(positions) - 2) + ['red'] if len(positions) > 1 else ['green']
@@ -734,7 +744,7 @@ class ImprovedVisualSLAM:
         ax.set_xlabel('X Position (m)')
         ax.set_ylabel('Y Position (m)')
         ax.set_zlabel('Z Position (m)')
-        ax.set_title(f'Working Visual SLAM 3D Trajectory\n'
+        ax.set_title(f'VO: {self.pose_frame}, initial segment reference axes\n'
                     f'Connected initial segment distance: {total_distance:.2f}m | '
                     f'Poses: {len(positions)} | '
                     f'Max Step: {max_distance_step:.3f}m')

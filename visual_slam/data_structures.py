@@ -47,41 +47,40 @@ class CAHVCamera:
     H: np.ndarray
     V: np.ndarray
 
-    def intrinsics_from_cahv(self) -> np.ndarray:
-        """Extract pinhole camera intrinsics from CAHV model."""
-        fx = np.linalg.norm(np.cross(self.A, self.H)) / np.linalg.norm(self.A)
-        fy = np.linalg.norm(np.cross(self.A, self.V)) / np.linalg.norm(self.A)
-        cx = np.dot(self.H, self.A) / np.dot(self.A, self.A)
-        cy = np.dot(self.V, self.A) / np.dot(self.A, self.A)
-        return np.array([[fx, 0,  cx],
-                        [0,  fy, cy],
-                        [0,  0,   1]], dtype=float)
+    def _optical_decomposition(self):
+        """Decompose CAHV projection as K R_CF (X_F-C), invariant to common scale.
 
-    def cahv_to_gtsam_pose(self) -> 'gtsam.Pose3':
-        """Convert CAHV parameters to GTSAM Pose3."""
-        from visual_slam import GTSAM_AVAILABLE
+        Choose optical y from V's transverse component, z from A, x=y cross z.
+        H's remaining y component is pinhole skew. This fixes camera roll using
+        H/V rather than inventing it from A alone. C is stored in millimetres.
+        """
+        C,A,H,V=(np.asarray(v,dtype=float) for v in (self.C,self.A,self.H,self.V))
+        if any(v.shape!=(3,) or not np.isfinite(v).all() for v in (C,A,H,V)):
+            raise ValueError('Invalid CAHV vectors')
+        norm=np.linalg.norm(A)
+        if norm<=0:raise ValueError('Zero CAHV optical axis')
+        z=A/norm;h=H/norm;v=V/norm
+        cx,cy=float(h@z),float(v@z)
+        vy=v-cy*z;fy=np.linalg.norm(vy)
+        if fy<=1e-12:raise ValueError('Degenerate vertical projection')
+        y=vy/fy;x=np.cross(y,z)
+        fx,skew=float(h@x),float(h@y)
+        if fx<=1e-12:raise ValueError('Degenerate or reflected CAHV pixel axes')
+        K=np.array([[fx,skew,cx],[0.,fy,cy],[0.,0.,1.]])
+        T=np.eye(4);T[:3,:3]=np.column_stack([x,y,z]);T[:3,3]=C/1000.
+        return K,T
+
+    def intrinsics_from_cahv(self):
+        return self._optical_decomposition()[0]
+
+    def optical_pose(self):
+        """Return ^F T_C, optical camera to CAHV reference, translation in metres."""
+        return self._optical_decomposition()[1]
+
+    def cahv_to_gtsam_pose(self):
         import gtsam
-        if not GTSAM_AVAILABLE:
-            raise ImportError("GTSAM not available for pose conversion")
-
-        # Convert to meters for GTSAM
-        position = gtsam.Point3(self.C[0]/1000.0, self.C[1]/1000.0, self.C[2]/1000.0)
-        A_norm = self.A / np.linalg.norm(self.A)
-
-        if abs(np.dot(A_norm, [0, 0, 1])) > 0.9:
-            x_axis = np.array([1, 0, 0])
-        else:
-            x_axis = np.cross([0, 0, 1], A_norm)
-        x_axis = x_axis / np.linalg.norm(x_axis)
-
-        y_axis = np.cross(A_norm, x_axis)
-        y_axis = y_axis / np.linalg.norm(y_axis)
-        z_axis = A_norm
-
-        R_world_to_camera = np.column_stack([x_axis, y_axis, z_axis])
-        rotation = gtsam.Rot3(R_world_to_camera)
-
-        return gtsam.Pose3(rotation, position)
+        T=self.optical_pose()
+        return gtsam.Pose3(gtsam.Rot3(T[:3,:3]),T[:3,3])
 
     def to_gtsam_camera(self) -> 'gtsam.PinholeCameraCal3_S2':
         """Convert CAHV to GTSAM PinholeCamera."""
@@ -91,7 +90,7 @@ class CAHVCamera:
             raise ImportError("GTSAM not available for camera conversion")
 
         K = self.intrinsics_from_cahv()
-        cal = gtsam.Cal3_S2(K[0,0], K[1,1], 0.0, K[0,2], K[1,2])
+        cal = gtsam.Cal3_S2(K[0,0], K[1,1], K[0,1], K[0,2], K[1,2])
         pose = self.cahv_to_gtsam_pose()
 
         return gtsam.PinholeCameraCal3_S2(pose, cal)

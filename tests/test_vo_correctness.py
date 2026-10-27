@@ -8,6 +8,7 @@ import numpy as np
 import cv2 as cv
 from scipy.spatial.transform import Rotation
 from visual_slam.slam_core import ImprovedVisualSLAM
+from visual_slam.data_structures import CAHVCamera
 
 
 def estimator():
@@ -17,6 +18,8 @@ def estimator():
     slam.adaptive_params = SimpleNamespace(get_param=params.get)
     slam.camera_matrix = np.array([[610., 0, 512.], [0, 610., 512.], [0, 0, 1.]])
     slam.dist_coeffs = np.zeros(4)
+    slam.left_camera = CAHVCamera(np.zeros(3),np.array([0.,0.,1.]),
+                                 np.array([610.,0.,512.]),np.array([0.,610.,512.]))
     return slam
 
 
@@ -127,6 +130,11 @@ def frontend():
     slam.current_pose = np.eye(4)
     slam.trajectory = [np.eye(4)]
     slam.frame_results = []
+    # Explicit test-only mounting preserves the Phase 3A composition regression.
+    # Production no longer guesses this rotation.
+    slam.T_output_F = np.eye(4)
+    slam.T_output_F[:3,:3] = [[0,0,1],[0,1,0],[-1,0,0]]
+    slam.pose_frame = 'synthetic_test_mount'
     slam.visualization_system = SimpleNamespace(save_stereo_matches=lambda *a: None,
                                                save_temporal_matches=lambda *a: None)
     slam.extract_features = lambda im: ([], np.empty((0,128)))

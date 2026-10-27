@@ -31,7 +31,7 @@ class LegacyEvaluationRegression(unittest.TestCase):
         run = load_function('verify_slam_lusnar.py', 'run_slam_system')
         pair = dict(frame_t_number=100, frame_t1_number=101,
                     left_t=None, right_t=None, left_t1=None, right_t1=None)
-        loader = SimpleNamespace(get_consecutive_pairs=lambda **kw: [pair])
+        loader = SimpleNamespace(iter_consecutive_pairs=lambda **kw: [pair])
         slam = SimpleNamespace(trajectory=[np.eye(4)],
             process_frame_pair_with_loop_closure=lambda *a, **kw: {'success':False})
         with contextlib.redirect_stdout(io.StringIO()):
@@ -150,7 +150,7 @@ class IdentityEvaluationRegression(unittest.TestCase):
                 self.stereo_pairs = [{'frame_number':10000+i*100} for i in range(4)]
             def __len__(self):
                 return 4
-            def get_consecutive_pairs(self,**kw):
+            def iter_consecutive_pairs(self,**kw):
                 return [dict(frame_t_number=10000+i*100,frame_t1_number=10100+i*100,
                     frame_t_timestamp_ns=10000+i*100,frame_t1_timestamp_ns=10100+i*100,
                     left_t=None,right_t=None,left_t1=None,right_t1=None) for i in range(3)]

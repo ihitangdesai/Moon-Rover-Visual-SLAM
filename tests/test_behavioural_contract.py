@@ -165,9 +165,14 @@ class TestCAHVCamera(unittest.TestCase):
         K = self._make_cam().intrinsics_from_cahv()
         np.testing.assert_array_equal(K[2], [0., 0., 1.])
 
-    def test_intrinsics_skew_zero(self):
-        K = self._make_cam().intrinsics_from_cahv()
-        self.assertEqual(K[0, 1], 0.0)
+    def test_intrinsics_reproduce_cahv_projection(self):
+        # Phase 3B: general CAHV is not necessarily zero-skew.
+        cam = self._make_cam()
+        K, E = cam.intrinsics_from_cahv(), cam.optical_pose()
+        optical = np.array([.2,.3,5.])
+        point = (E[:3,:3] @ optical + E[:3,3])*1000
+        pixel = K @ optical
+        np.testing.assert_allclose(cam.project_point(point),pixel[:2]/pixel[2],atol=1e-9)
 
 
 # =====================================================================
@@ -240,10 +245,11 @@ class TestTrajectory(unittest.TestCase):
         slam = self._make_slam()
         self.assertEqual(slam.current_pose.shape, (4, 4))
 
-    def test_initial_position_in_meters(self):
+    def test_initial_optical_reference_origin(self):
         slam = self._make_slam()
         pos = slam.current_pose[:3, 3]
-        expected = np.array(LEFT_CAHV['C']) / 1000.0
+        # CAHV C is an internal calibration origin, not the initial world pose.
+        expected = np.zeros(3)
         np.testing.assert_array_almost_equal(pos, expected, decimal=6)
 
 

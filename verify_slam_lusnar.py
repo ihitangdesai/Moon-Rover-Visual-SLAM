@@ -127,14 +127,13 @@ class LuSNARLoader:
         if right is None: raise ValueError(f"Cannot load right: {pair['right_path']}")
         return left, right
 
-    def get_consecutive_pairs(self, start_index: int = 0, count=None):
+    def iter_consecutive_pairs(self, start_index: int = 0, count=None):
         if count is None:
             count = len(self.stereo_pairs) - start_index - 1
-        pairs = []
         for i in range(start_index, min(start_index + count, len(self.stereo_pairs) - 1)):
             left_t,  right_t  = self.get_stereo_pair(i)
             left_t1, right_t1 = self.get_stereo_pair(i + 1)
-            pairs.append({
+            yield {
                 'frame_t_index':   i,
                 'frame_t1_index':  i + 1,
                 'frame_t_number':  self.stereo_pairs[i]['frame_number'],
@@ -147,8 +146,11 @@ class LuSNARLoader:
                 'right_t1': right_t1,
                 'pair_t_info':  self.stereo_pairs[i],
                 'pair_t1_info': self.stereo_pairs[i + 1],
-            })
-        return pairs
+            }
+
+    def get_consecutive_pairs(self, start_index=0, count=None):
+        """Compatibility API; sequence runners use the lazy iterator."""
+        return list(self.iter_consecutive_pairs(start_index, count))
 
     def get_info(self):
         frames = [p['frame_number'] for p in self.stereo_pairs]
@@ -194,17 +196,18 @@ def run_slam_system(slam_instance, loader, num_frames: int, label: str):
     print(f"# RUNNING: {label}")
     print(f"{'#'*70}\n")
 
+    from visual_slam.evaluation import compact_attempt
     sequence_results = []
     success_count = 0
 
-    consecutive_pairs = loader.get_consecutive_pairs(start_index=0, count=num_frames)
+    consecutive_pairs = loader.iter_consecutive_pairs(start_index=0, count=num_frames)
     if not consecutive_pairs:
         print(f"[{label}] ERROR: No consecutive pairs from loader.")
         return [], [], 0
 
     for i, pair_data in enumerate(consecutive_pairs):
         pair_num = i + 1
-        print(f"\n[{label}] Pair {pair_num}/{len(consecutive_pairs)}: "
+        print(f"\n[{label}] Pair {pair_num}/{num_frames}: "
               f"frames {pair_data['frame_t_number']} → {pair_data['frame_t1_number']}")
         try:
             result = slam_instance.process_frame_pair_with_loop_closure(
@@ -219,13 +222,13 @@ def run_slam_system(slam_instance, loader, num_frames: int, label: str):
             result['target_timestamp_ns'] = pair_data.get('frame_t1_timestamp_ns')
             result['pair_number'] = pair_num
             result['success']     = bool(result.get('success', False))
-            sequence_results.append(result)
+            sequence_results.append(compact_attempt(result))
             success_count += int(result['success'])
         except Exception as e:
             print(f"[{label}] FRAME {pair_num} FAILED: {e}")
             traceback.print_exc()
             sequence_results.append({'pair_number': pair_num, 'success': False,
-                'frame_info': pair_data, 'status': 'numerical_failure', 'error': str(e),
+                'status': 'numerical_failure', 'error': str(e),
                 'source_frame_id': pair_data['frame_t_number'],
                 'target_frame_id': pair_data['frame_t1_number'],
                 'source_timestamp_ns': pair_data.get('frame_t_timestamp_ns'),
@@ -597,6 +600,7 @@ def main():
         ref_slam = RefSLAM(
             LEFT_CAHV, RIGHT_CAHV,
             use_gtsam=False,
+            triangulation_backend=os.environ.get('VO_TRIANGULATION_BACKEND', 'manual'),
             enable_loop_closure=False,
             show_lines=False,
         )

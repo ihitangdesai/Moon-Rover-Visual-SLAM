@@ -191,6 +191,15 @@ def evaluate_records(records, attempts, gt_poses, gt_timestamps, convention=None
     return report
 
 
+def compact_attempt(result):
+    """Retain evaluation diagnostics, never images or growing pose histories."""
+    keys = ('success', 'status', 'source_frame_id', 'target_frame_id',
+            'source_timestamp_ns', 'target_timestamp_ns', 'segment_id',
+            'connected_to_initial', 'error', 'chosen_method', 'pose_estimation_summary',
+            'translation_magnitude_m', 'rotation_angle_deg', 'pair_number')
+    return {key: result.get(key) for key in keys}
+
+
 def write_evaluation_bundle(output_dir, core, attempts, gt_poses, gt_timestamps,
                             convention=None, metadata=None):
     """Write JSON with null unavailable values and identity-preserving pose CSV."""
@@ -210,7 +219,10 @@ def write_evaluation_bundle(output_dir, core, attempts, gt_poses, gt_timestamps,
         if camera is not None:
             report['cahv_calibration'][side] = {key: np.asarray(getattr(camera,key)).tolist()
                                                for key in ('C','A','H','V')}
-    report['pose_frame'] = 'legacy_assumed_body_axes; independent reference per segment; extrinsics unverified'
+    report['pose_frame'] = getattr(core,'pose_frame','unknown_legacy_frame')
+    report['triangulation_backend'] = getattr(getattr(core,'triangulator',None),'backend',None)
+    report['T_body_left'] = (core.T_body_left.tolist() if getattr(core,'T_body_left',None) is not None else None)
+    report['extrinsic_provenance'] = getattr(core,'extrinsic_provenance',None)
     root = Path(__file__).resolve().parents[1]
     report['source_sha256'] = {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
         for p in sorted(root.rglob('*.py')) if '.git' not in p.parts}

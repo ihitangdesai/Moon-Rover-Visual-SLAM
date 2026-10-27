@@ -24,14 +24,16 @@ class EnhancedVisualSLAMWithLoopClosure:
                  enable_loop_closure: bool = True,
                  show_lines: bool = False,
                  output_dir=None,
-                 initial_pose=None):
+                 initial_pose=None, triangulation_backend="manual",
+                 T_body_left=None, extrinsic_provenance=None):
 
         from visual_slam import GTSAM_AVAILABLE
 
         # Initialize the working SLAM system
         self.original_slam = ImprovedVisualSLAM(left_cahv, right_cahv, show_lines,
                                                 output_dir=output_dir,
-                                                initial_pose=initial_pose)
+                                                initial_pose=initial_pose, triangulation_backend=triangulation_backend,
+                                                T_body_left=T_body_left, extrinsic_provenance=extrinsic_provenance)
 
         # Store configuration
         self.left_cahv = left_cahv
@@ -96,7 +98,7 @@ class EnhancedVisualSLAMWithLoopClosure:
         self.optimization_history = []
 
         print("Working Enhanced Visual SLAM with Loop Closure Initialized")
-        print(f"   Optimizer: {'GTSAM Factor Graph' if self.use_gtsam else 'Custom Least Squares'}")
+        print(f"   Optimizer: {('GTSAM Factor Graph' if self.use_gtsam else 'Custom Least Squares') if enable_loop_closure else 'Disabled (pure VO)'}")
         print(f"   Loop closure enabled: {'Yes' if enable_loop_closure else 'No'}")
         print(f"   Show connection lines: {show_lines}")
         print(f"   Camera baseline: {self.original_slam.adaptive_params.baseline:.3f} mm")
@@ -124,7 +126,7 @@ class EnhancedVisualSLAMWithLoopClosure:
         self.current_image_id = original_result.get('target_frame_id')
 
         # 2. Add optimizer type information
-        optimizer_type = "GTSAM Factor Graph" if self.use_gtsam else "Custom Least Squares"
+        optimizer_type = ("GTSAM Factor Graph" if self.use_gtsam else "Custom Least Squares") if self.enable_loop_closure else "Disabled (pure VO)"
         original_result['optimizer_type'] = optimizer_type
 
         # 3. Add loop closure processing if enabled and successful
