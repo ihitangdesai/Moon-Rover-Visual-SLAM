@@ -138,8 +138,6 @@ class EnhancedVisualSLAMWithLoopClosure:
                     current_pose = self.original_slam.current_pose
                     previous_pose = self.original_slam.trajectory[-2] if len(self.original_slam.trajectory) > 1 else None
 
-                    information_matrix = np.eye(6) * 0.1
-
                     # Store poses before optimization
                     poses_before_optimization = {}
                     if hasattr(self.loop_closure_manager.pose_optimizer, 'poses'):

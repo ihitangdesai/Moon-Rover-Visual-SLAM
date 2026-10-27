@@ -55,7 +55,6 @@ class ImprovedVisualSLAM:
             self.current_pose[:3, 3] = np.array(left_cahv['C']) / 1000.0
         self.trajectory = [self.current_pose.copy()]
         self.frame_results = []
-        self._motion_started = False
 
         # Camera intrinsics for PnP
         self.camera_matrix = self.left_camera.intrinsics_from_cahv()
@@ -234,7 +233,7 @@ class ImprovedVisualSLAM:
                 self.camera_matrix,
                 self.dist_coeffs,
                 iterationsCount=1000,
-                reprojectionError=2.0,
+                reprojectionError=8.0,
                 confidence=0.99
             )
 
@@ -448,10 +447,15 @@ class ImprovedVisualSLAM:
                     translation, rotation, pose_summary = translation_kabsch, rotation_kabsch, pose_summary_kabsch
                     chosen_method = "Kabsch+RANSAC"
 
-                # ── CAHV-frame → rover body frame ─────────────────────────────
-                # CAHV optical axis A=[0,0,1] is body +Z; rover forward is body +X.
-                # Kabsch gives scene motion → invert to get camera motion.
-                # PnP already gives camera motion (inverted internally).
+                # PnP and Kabsch solve in the CAHV image frame where the optical
+                # axis (A=[0,0,1]) is +Z.  The rover body frame has forward = +X
+                # (confirmed by GT: body +X ≈ world +X throughout the sequence).
+                # R_cahv_to_body rotates from CAHV frame into rover body frame:
+                #   CAHV +Z (depth/forward) → body +X
+                #   CAHV +Y (image down)    → body +Y
+                #   CAHV +X (image right)   → body -Z
+                # After this rotation, current_pose (initialised from GT) naturally
+                # propagates increments into the world frame.
                 _R_cahv_to_body = np.array([[0., 0., 1.],
                                             [0., 1., 0.],
                                             [-1., 0., 0.]])
@@ -460,30 +464,16 @@ class ImprovedVisualSLAM:
                 _T_cahv[:3, 3] = translation
                 if chosen_method == "Kabsch+RANSAC":
                     _T_cahv = np.linalg.inv(_T_cahv)
+                # Express in rover body frame
                 transform = np.eye(4)
                 transform[:3, :3] = _R_cahv_to_body @ _T_cahv[:3, :3] @ _R_cahv_to_body.T
                 transform[:3, 3] = _R_cahv_to_body @ _T_cahv[:3, 3]
 
-                translation_norm = float(np.linalg.norm(translation))
-                rotation_angle = float(
-                    np.arccos(np.clip((np.trace(rotation) - 1) / 2, -1, 1)) * 180 / np.pi
-                )
-
-                # ── Fix 1: stationary startup detection ───────────────────────
-                if not self._motion_started:
-                    if translation_norm > 0.05 or rotation_angle > 1.0:
-                        self._motion_started = True
-                    if translation_norm < 0.01 and rotation_angle < 0.5:
-                        chosen_method = "skipped_stationary"
-                        print(f"   [INFO] Stationary frame skipped "
-                              f"(t={translation_norm*1000:.1f}mm, r={rotation_angle:.3f}deg)")
-                    else:
-                        self.current_pose = self.current_pose @ transform
-                else:
-                    self.current_pose = self.current_pose @ transform
-
+                self.current_pose = self.current_pose @ transform
                 self.trajectory.append(self.current_pose.copy())
-                is_keyframe = False  # placeholder — keyframe manager removed
+
+                translation_norm = float(np.linalg.norm(translation))
+                rotation_angle = float(np.arccos(np.clip((np.trace(rotation) - 1) / 2, -1, 1)) * 180 / np.pi)
 
                 try:
                     rotation_vector, _ = cv.Rodrigues(rotation.astype(np.float64))
@@ -499,7 +489,6 @@ class ImprovedVisualSLAM:
                     'success': True,
                     'frame_info': frame_info,
                     'chosen_method': chosen_method,
-                    'is_keyframe': is_keyframe,
                     'pose_comparison': {
                         'kabsch': {
                             'translation': translation_kabsch,

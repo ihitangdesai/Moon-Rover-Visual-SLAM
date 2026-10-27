@@ -86,11 +86,9 @@ class GTSAMPoseGraphOptimizer:
         # Convert relative pose to GTSAM Pose3
         gtsam_relative_pose = self._numpy_to_gtsam_pose(relative_pose)
 
-        edge_noise = self.odometry_noise
-
         # Create between factor
         between_factor = gtsam.BetweenFactorPose3(
-            from_symbol, to_symbol, gtsam_relative_pose, edge_noise
+            from_symbol, to_symbol, gtsam_relative_pose, self.odometry_noise
         )
 
         self.graph.add(between_factor)
