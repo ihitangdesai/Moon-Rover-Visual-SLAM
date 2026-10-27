@@ -129,189 +129,175 @@ class ImprovedVisualSLAM:
 
         return points_3d, valid_matches
 
-    def estimate_pose_change_robust(self, points_3d_t: List[np.ndarray],
-                                   points_3d_t1: List[np.ndarray]) -> Tuple[np.ndarray, np.ndarray, Dict]:
-        """Robust pose estimation with correct transformation direction."""
-        if len(points_3d_t) < 3 or len(points_3d_t1) < 3:
-            return np.zeros(3), np.eye(3), {'status': 'insufficient_points'}
+    @staticmethod
+    def _pose_failure(status, method, reason=""):
+        # NaNs are deliberately not an identity-motion fallback.
+        return np.full(3, np.nan), np.full((3, 3), np.nan), {
+            'status': status, 'method': method, 'reason': reason,
+            'num_inliers': 0, 'inlier_ratio': 0., 'mean_error': None,
+            'motion_state': 'unavailable'}
 
-        points_src = np.array(points_3d_t, dtype=np.float64) / 1000.0  # Convert to meters
-        points_tgt = np.array(points_3d_t1, dtype=np.float64) / 1000.0  # Convert to meters
+    @staticmethod
+    def _valid_geometry(points):
+        # Planar, non-collinear points are valid for rigid 3D registration.
+        singular = np.linalg.svd(points - points.mean(axis=0), compute_uv=False)
+        return len(singular) >= 2 and singular[0] > 0 and singular[1] > singular[0] * 1e-8
 
-        threshold = float(self.adaptive_params.get_param('ransac_threshold_mm') / 1000.0)  # Convert to meters
-        max_iterations = int(self.adaptive_params.get_param('ransac_iterations'))
+    @staticmethod
+    def _valid_motion(t, R):
+        return (np.shape(t) == (3,) and np.shape(R) == (3, 3)
+                and np.isfinite(t).all() and np.isfinite(R).all()
+                and np.allclose(R.T @ R, np.eye(3), atol=1e-7, rtol=0)
+                and abs(np.linalg.det(R) - 1.) < 1e-7)
 
-        best_inliers = np.array([], dtype=bool)
-        best_transform = np.eye(4)
+    def _required_support(self, n):
+        minimum = self.adaptive_params.get_param('pose_min_inliers')
+        ratio = self.adaptive_params.get_param('pose_min_inlier_ratio')
+        minimum = 4 if minimum is None else int(minimum)
+        ratio = .5 if ratio is None else float(ratio)
+        if minimum < 4 or not 0 < ratio <= 1:
+            raise ValueError('Invalid pose consensus policy')
+        return max(minimum, int(np.ceil(ratio * n)))
 
-        for iteration in range(max_iterations):
-            try:
-                if len(points_src) > 3:
-                    indices = np.random.choice(len(points_src), 3, replace=False)
-                else:
-                    indices = np.arange(len(points_src))
+    @staticmethod
+    def _motion_state(t, R):
+        # Numerical identity only, NOT a statistically verified stationarity detector.
+        return 'stationary' if (np.linalg.norm(t) <= 1e-6 and
+            np.linalg.norm(R - np.eye(3)) <= 1e-6) else 'moving'
 
-                sample_src = points_src[indices]
-                sample_tgt = points_tgt[indices]
-
-                # Estimate transformation from t to t+1
-                transform = self._estimate_transformation_kabsch(sample_src, sample_tgt)
-
-                R = transform[:3, :3]
-                t = transform[:3, 3]
-
-                transformed_points = (R @ points_src.T).T + t
-                distances = np.linalg.norm(transformed_points - points_tgt, axis=1)
-
-                inliers = distances < threshold
-                n_inliers = int(np.sum(inliers))
-
-                if n_inliers > len(best_inliers) or (len(best_inliers) == 0):
-                    best_inliers = inliers.copy()
-                    best_transform = transform.copy()
-
-            except Exception as e:
-                continue
-
-        if np.sum(best_inliers) >= 3:
-            try:
-                inlier_src = points_src[best_inliers]
-                inlier_tgt = points_tgt[best_inliers]
-                best_transform = self._estimate_transformation_kabsch(inlier_src, inlier_tgt)
-            except Exception as e:
-                pass
-
-        R = best_transform[:3, :3]
-        t = best_transform[:3, 3]
-
-        num_inliers = int(np.sum(best_inliers))
-        inlier_ratio = float(num_inliers / len(points_src))
-
-        # Calculate mean error for inliers
-        if np.sum(best_inliers) > 0:
-            inlier_src = points_src[best_inliers]
-            inlier_tgt = points_tgt[best_inliers]
-            transformed_inliers = (R @ inlier_src.T).T + t
-            inlier_errors = np.linalg.norm(transformed_inliers - inlier_tgt, axis=1)
-            mean_error = float(np.mean(inlier_errors))
-        else:
-            mean_error = float('inf')
-
-        summary = {
-            'status': 'success',
-            'method': 'kabsch_ransac',
-            'num_inliers': num_inliers,
-            'inlier_ratio': inlier_ratio,
-            'mean_error': mean_error
-        }
-
-        return t, R, summary
-
-    def estimate_pose_change_pnp(self, points_3d_t: List[np.ndarray],
-                                correspondence_info: List[Dict],
-                                left_kp_t1: List) -> Tuple[np.ndarray, np.ndarray, Dict]:
-        """PnP-based pose estimation for comparison."""
-
-        if len(correspondence_info) < 4:
-            return np.zeros(3), np.eye(3), {'status': 'insufficient_points_pnp'}
-
+    def estimate_pose_change_robust(self, points_3d_t, points_3d_t1):
+        """Return F_(t+1) <- F_t, in metres; caller retains its inversion."""
+        method = 'kabsch_ransac'
+        fail = lambda status, reason='': self._pose_failure(status, method, reason)
         try:
-            # Build correctly-paired 3D-to-2D correspondences for PnP:
-            # object_points[i] is the 3D position of feature i in the t frame (in metres),
-            # image_points[i] is where that same feature appears in the t1 left image.
-            object_points = np.array(points_3d_t, dtype=np.float64) / 1000.0
-            image_points = np.array([info['kp_t1_pt'] for info in correspondence_info],
-                                    dtype=np.float64)
+            src = np.asarray(points_3d_t, dtype=float) / 1000.
+            dst = np.asarray(points_3d_t1, dtype=float) / 1000.
+            if src.size == 0 or dst.size == 0:
+                return fail('insufficient_correspondences')
+            if src.ndim != 2 or src.shape[1] != 3 or dst.shape != src.shape:
+                return fail('invalid_input', 'Expected equally sized Nx3 point arrays')
+            if not np.isfinite(src).all() or not np.isfinite(dst).all():
+                return fail('invalid_input', 'Nonfinite points')
+            required = self._required_support(len(src))
+            if len(src) < required:
+                return fail('insufficient_correspondences')
+            if not self._valid_geometry(src) or not self._valid_geometry(dst):
+                return fail('degenerate_geometry')
+            threshold = float(self.adaptive_params.get_param('ransac_threshold_mm')) / 1000.
+            iterations = int(self.adaptive_params.get_param('ransac_iterations'))
+            if not np.isfinite(threshold) or threshold <= 0 or iterations <= 0:
+                return fail('invalid_input', 'Invalid RANSAC configuration')
+            best_mask, best_count, best_error = None, 0, np.inf
+            for _ in range(iterations):
+                idx = np.random.choice(len(src), 3, replace=False)
+                if not self._valid_geometry(src[idx]) or not self._valid_geometry(dst[idx]):
+                    continue
+                T = self._estimate_transformation_kabsch(src[idx], dst[idx])
+                errors = np.linalg.norm(src @ T[:3, :3].T + T[:3, 3] - dst, axis=1)
+                mask = errors < threshold
+                count = int(mask.sum())
+                error = float(np.mean(errors[mask]**2)) if count else np.inf
+                if count > best_count or (count == best_count and error < best_error):
+                    best_mask, best_count, best_error = mask, count, error
+            if best_mask is None or best_count < required:
+                return fail('rejected_estimate', 'Insufficient consensus support')
+            # Refit until the accepted support is stable. Never report stale counts.
+            for _ in range(20):
+                if not self._valid_geometry(src[best_mask]) or not self._valid_geometry(dst[best_mask]):
+                    return fail('degenerate_geometry', 'Consensus geometry is unobservable')
+                T = self._estimate_transformation_kabsch(src[best_mask], dst[best_mask])
+                errors = np.linalg.norm(src @ T[:3, :3].T + T[:3, 3] - dst, axis=1)
+                mask = errors < threshold
+                if int(mask.sum()) < required:
+                    return fail('rejected_estimate', 'Refit lost consensus')
+                if np.array_equal(mask, best_mask):
+                    break
+                best_mask = mask
+            else:
+                return fail('rejected_estimate', 'Consensus refit did not stabilize')
+            t, R = T[:3, 3], T[:3, :3]
+            if not self._valid_motion(t, R):
+                return fail('numerical_failure', 'Invalid rigid transform')
+            return t, R, {'status': 'success', 'method': method,
+                'motion_state': self._motion_state(t, R),
+                'num_inliers': int(mask.sum()), 'inlier_ratio': float(mask.mean()),
+                'mean_error': float(errors[mask].mean()),
+                'rmse': float(np.sqrt(np.mean(errors[mask]**2))),
+                'residual_units': 'metres', 'inlier_indices': np.flatnonzero(mask).tolist()}
+        except np.linalg.LinAlgError as exc:
+            return fail('numerical_failure', str(exc))
+        except (ValueError, TypeError, OverflowError) as exc:
+            return fail('invalid_input', str(exc))
 
-            if len(object_points) < 4:
-                return np.zeros(3), np.eye(3), {'status': 'insufficient_points_pnp'}
-
-            # Solve PnP
-            success, rvec, tvec, inliers = cv.solvePnPRansac(
-                object_points.reshape(-1, 1, 3),
-                image_points.reshape(-1, 1, 2),
-                self.camera_matrix,
-                self.dist_coeffs,
-                iterationsCount=1000,
-                reprojectionError=8.0,
-                confidence=0.99
-            )
-
-            if not success:
-                return np.zeros(3), np.eye(3), {'status': 'pnp_failed'}
-
-            # Convert rotation vector to matrix
-            R, _ = cv.Rodrigues(rvec)
-            t = tvec.flatten()
-
-            # Calculate relative transformation (camera motion from t to t+1)
-            # PnP gives camera pose, we need the relative transformation
-            current_cam_pose = np.eye(4)
-            current_cam_pose[:3, :3] = R
-            current_cam_pose[:3, 3] = t
-
-            # For relative motion, we need to invert this
-            relative_transform = np.linalg.inv(current_cam_pose)
-            rel_R = relative_transform[:3, :3]
-            rel_t = relative_transform[:3, 3]
-
-            num_inliers = len(inliers) if inliers is not None else 0
-            inlier_ratio = num_inliers / len(object_points) if len(object_points) > 0 else 0.0
-
-            # Calculate reprojection error
-            projected_points, _ = cv.projectPoints(
-                object_points.reshape(-1, 1, 3), rvec, tvec,
-                self.camera_matrix, self.dist_coeffs
-            )
-            projected_points = projected_points.reshape(-1, 2)
-            reprojection_errors = np.linalg.norm(image_points - projected_points, axis=1)
-            mean_error = float(np.mean(reprojection_errors))
-
-            summary = {
-                'status': 'success',
-                'method': 'pnp_ransac',
-                'num_inliers': int(num_inliers),
-                'inlier_ratio': float(inlier_ratio),
-                'mean_error': mean_error,
-                'reprojection_error': mean_error
-            }
-
-            return rel_t, rel_R, summary
-
-        except Exception as e:
-            return np.zeros(3), np.eye(3), {'status': f'pnp_error: {str(e)}'}
+    def estimate_pose_change_pnp(self, points_3d_t, correspondence_info, left_kp_t1):
+        """Preserve inverse-PnP convention; general CAHV conversion remains unresolved."""
+        method = 'pnp_ransac'
+        fail = lambda status, reason='': self._pose_failure(status, method, reason)
+        try:
+            obj = np.asarray(points_3d_t, dtype=float) / 1000.
+            image = np.asarray([x['kp_t1_pt'] for x in correspondence_info], dtype=float)
+            if obj.size == 0 or len(obj) < 4:
+                return fail('insufficient_correspondences')
+            if obj.shape != (len(image), 3) or image.shape != (len(obj), 2):
+                return fail('invalid_input', 'Unpaired 3D/pixel coordinates')
+            if not np.isfinite(obj).all() or not np.isfinite(image).all():
+                return fail('invalid_input', 'Nonfinite correspondences')
+            if not self._valid_geometry(obj):
+                return fail('degenerate_geometry')
+            required = self._required_support(len(obj))
+            ok, rv, tv, inliers = cv.solvePnPRansac(obj.reshape(-1, 1, 3),
+                image.reshape(-1, 1, 2), self.camera_matrix, self.dist_coeffs,
+                iterationsCount=1000, reprojectionError=8., confidence=.99)
+            if not ok or inliers is None or len(np.unique(inliers)) < required:
+                return fail('rejected_estimate', 'PnP has insufficient consensus')
+            if rv is None or tv is None or not np.isfinite(rv).all() or not np.isfinite(tv).all():
+                return fail('numerical_failure')
+            R, _ = cv.Rodrigues(rv)
+            t = np.asarray(tv).reshape(3)
+            if not self._valid_motion(t, R):
+                return fail('numerical_failure')
+            projected, _ = cv.projectPoints(obj, rv, tv, self.camera_matrix, self.dist_coeffs)
+            errors = np.linalg.norm(image - projected.reshape(-1, 2), axis=1)
+            depth = (obj @ R.T + t)[:, 2]
+            mask = np.isfinite(errors) & (errors < 8.) & (depth > 0)
+            if int(mask.sum()) < required:
+                return fail('rejected_estimate', 'Reprojection/cheirality support insufficient')
+            if not self._valid_geometry(obj[mask]):
+                return fail('degenerate_geometry')
+            rel_R, rel_t = R.T, -R.T @ t
+            mean = float(errors[mask].mean())
+            return rel_t, rel_R, {'status': 'success', 'method': method,
+                'motion_state': self._motion_state(rel_t, rel_R),
+                'num_inliers': int(mask.sum()), 'inlier_ratio': float(mask.mean()),
+                'mean_error': mean, 'reprojection_error': mean,
+                'residual_units': 'pixels', 'inlier_indices': np.flatnonzero(mask).tolist()}
+        except np.linalg.LinAlgError as exc:
+            return fail('numerical_failure', str(exc))
+        except cv.error as exc:
+            return fail('numerical_failure', str(exc))
+        except (ValueError, TypeError, KeyError) as exc:
+            return fail('invalid_input', str(exc))
 
     def _estimate_transformation_kabsch(self, points_src, points_tgt):
-        """Kabsch algorithm for optimal 3D transformation."""
-        try:
-            points_src = np.array(points_src, dtype=np.float64)
-            points_tgt = np.array(points_tgt, dtype=np.float64)
-
-            centroid_src = np.mean(points_src, axis=0)
-            centroid_tgt = np.mean(points_tgt, axis=0)
-
-            src_centered = points_src - centroid_src
-            tgt_centered = points_tgt - centroid_tgt
-
-            H = src_centered.T @ tgt_centered
-            U, S, Vt = np.linalg.svd(H)
+        """Fit dst = R src + t. Invalid input raises; never return fallback identity."""
+        src, dst = np.asarray(points_src, dtype=float), np.asarray(points_tgt, dtype=float)
+        if (src.ndim != 2 or src.shape[1] != 3 or dst.shape != src.shape
+                or len(src) < 3 or not np.isfinite(src).all() or not np.isfinite(dst).all()):
+            raise ValueError('Invalid Kabsch points')
+        if not self._valid_geometry(src) or not self._valid_geometry(dst):
+            raise ValueError('Degenerate Kabsch geometry')
+        cs, ct = src.mean(axis=0), dst.mean(axis=0)
+        U, _, Vt = np.linalg.svd((src-cs).T @ (dst-ct))
+        R = Vt.T @ U.T
+        if np.linalg.det(R) < 0:
+            Vt[-1] *= -1
             R = Vt.T @ U.T
-
-            # Handle reflection case
-            if np.linalg.det(R) < 0:
-                Vt[-1, :] *= -1
-                R = Vt.T @ U.T
-
-            t = centroid_tgt - R @ centroid_src
-
-            T = np.eye(4)
-            T[:3, :3] = R
-            T[:3, 3] = t
-
-            return T
-
-        except Exception as e:
-            return np.eye(4)
+        t = ct - R @ cs
+        if not self._valid_motion(t, R):
+            raise np.linalg.LinAlgError('Invalid Kabsch output')
+        T = np.eye(4)
+        T[:3, :3], T[:3, 3] = R, t
+        return T
 
     def _rotation_matrix_to_euler_angles(self, R: np.ndarray) -> np.ndarray:
         """Convert rotation matrix to Euler angles."""
@@ -333,7 +319,69 @@ class ImprovedVisualSLAM:
         except Exception as e:
             return np.zeros(3)
 
-    def process_frame_pair(self, left_t: np.ndarray, right_t: np.ndarray,
+    def process_frame_pair(self, left_t, right_t, left_t1, right_t1, frame_info=None):
+        """Record every attempt. After loss, start an independent local segment.
+
+        trajectory remains the connected initial prefix for legacy consumers.
+        pose_records is authoritative for ALL segments; each pose maps the
+        legacy assumed rig/body frame into that segment's own reference frame.
+        No transform between disconnected segments is estimated or implied.
+        """
+        info = dict(frame_info or {})
+        attempt = len(getattr(self, 'frame_results', []))
+        source = info.get('frame_t_number', attempt)
+        target = info.get('frame_t1_number', attempt+1)
+        ts0, ts1 = info.get('frame_t_timestamp_ns'), info.get('frame_t1_timestamp_ns')
+        identity_source = 'image_id' if 'frame_t_number' in info else 'inferred_call_index'
+        if not hasattr(self, 'pose_records'):
+            self.segment_id = 0
+            self._last_accepted_frame = source
+            self._tracking_lost = False
+            self.pose_records = [{'frame_id': source, 'timestamp_ns': ts0,
+                'segment_id': 0, 'pose': self.current_pose.copy(), 'status': 'initial',
+                'identity_source': identity_source}]
+        old_pose, old_length = self.current_pose.copy(), len(self.trajectory)
+        disconnected = self._tracking_lost or source != self._last_accepted_frame
+        if disconnected:
+            self.current_pose = np.eye(4)
+        try:
+            result = self._process_frame_pair_impl(left_t, right_t, left_t1, right_t1, info)
+        except Exception as exc:
+            result = {'success': False, 'status': 'numerical_failure', 'error': str(exc)}
+        if result.get('success', False):
+            if disconnected:
+                self.segment_id += 1
+                self.pose_records.append({'frame_id': source, 'timestamp_ns': ts0,
+                    'segment_id': self.segment_id, 'pose': np.eye(4),
+                    'status': 'segment_anchor', 'identity_source': identity_source})
+            self.pose_records.append({'frame_id': target, 'timestamp_ns': ts1,
+                'segment_id': self.segment_id, 'pose': self.current_pose.copy(),
+                'status': 'estimated', 'identity_source': identity_source})
+            self._last_accepted_frame = target
+            self._tracking_lost = False
+            if self.segment_id > 0:
+                del self.trajectory[old_length:]
+            result.update(status='success', current_pose=self.current_pose.copy(),
+                segment_id=self.segment_id, connected_to_initial=self.segment_id == 0,
+                current_pose_id=target, trajectory=self.trajectory.copy(),
+                all_poses={r['frame_id']: r['pose'].copy() for r in self.pose_records
+                           if r['segment_id'] == self.segment_id})
+        else:
+            self.current_pose = old_pose
+            del self.trajectory[old_length:]
+            self._tracking_lost = True
+            result.update(success=False, connected_to_initial=False,
+                          segment_id=None, current_pose=None)
+        result['frame_info'] = info
+        result['source_frame_id'], result['target_frame_id'] = source, target
+        result['source_timestamp_ns'], result['target_timestamp_ns'] = ts0, ts1
+        # Avoid retaining full images in the persistent attempt log.
+        self.frame_results.append({k: result.get(k) for k in (
+            'success', 'status', 'source_frame_id', 'target_frame_id',
+            'source_timestamp_ns', 'target_timestamp_ns', 'segment_id', 'connected_to_initial')})
+        return result
+
+    def _process_frame_pair_impl(self, left_t: np.ndarray, right_t: np.ndarray,
                           left_t1: np.ndarray, right_t1: np.ndarray,
                           frame_info: Dict = None) -> Dict:
         """Process frame pair with working parameters and PnP comparison."""
@@ -434,9 +482,18 @@ class ImprovedVisualSLAM:
                 print(f"      Status: {pose_summary_pnp.get('status', 'unknown')}")
                 print(f"      Inliers: {pose_summary_pnp.get('num_inliers', 0)}")
 
-                # Choose the better method based on inlier count and status
-                use_pnp = (pose_summary_pnp.get('status') == 'success' and
-                          pose_summary_pnp.get('num_inliers', 0) > pose_summary_kabsch.get('num_inliers', 0) * 0.8)
+                valid_kabsch = (pose_summary_kabsch.get('status') == 'success' and
+                    self._valid_motion(translation_kabsch, rotation_kabsch))
+                valid_pnp = (pose_summary_pnp.get('status') == 'success' and
+                    self._valid_motion(translation_pnp, rotation_pnp))
+                if not (valid_kabsch or valid_pnp):
+                    return {'success': False, 'frame_info': frame_info,
+                        'status': 'rejected_estimate', 'error': 'No valid pose estimate',
+                        'pose_comparison': {'kabsch': {'summary': pose_summary_kabsch},
+                                            'pnp': {'summary': pose_summary_pnp}}}
+                use_pnp = valid_pnp and (not valid_kabsch or
+                    pose_summary_pnp.get('num_inliers', 0) >
+                    pose_summary_kabsch.get('num_inliers', 0) * 0.8)
 
                 if use_pnp:
                     print("   ? Using PnP result (better inlier count)")
@@ -447,15 +504,9 @@ class ImprovedVisualSLAM:
                     translation, rotation, pose_summary = translation_kabsch, rotation_kabsch, pose_summary_kabsch
                     chosen_method = "Kabsch+RANSAC"
 
-                # PnP and Kabsch solve in the CAHV image frame where the optical
-                # axis (A=[0,0,1]) is +Z.  The rover body frame has forward = +X
-                # (confirmed by GT: body +X ≈ world +X throughout the sequence).
-                # R_cahv_to_body rotates from CAHV frame into rover body frame:
-                #   CAHV +Z (depth/forward) → body +X
-                #   CAHV +Y (image down)    → body +Y
-                #   CAHV +X (image right)   → body -Z
-                # After this rotation, current_pose (initialised from GT) naturally
-                # propagates increments into the world frame.
+                # Legacy assumed frame conversion retained in Phase 3A.
+                # Physical camera/body extrinsics are NOT verified. Do not use
+                # these poses as calibrated body-frame GT accuracy evidence.
                 _R_cahv_to_body = np.array([[0., 0., 1.],
                                             [0., 1., 0.],
                                             [-1., 0., 0.]])
@@ -551,6 +602,7 @@ class ImprovedVisualSLAM:
                 results = {
                     'success': False,
                     'frame_info': frame_info,
+                    'status': 'insufficient_correspondences',
                     'error': f'Insufficient 3D correspondences: {len(corresponding_3d_t)} < 3',
                     'num_3d_correspondences': len(corresponding_3d_t)
                 }
@@ -563,6 +615,7 @@ class ImprovedVisualSLAM:
             return {
                 'success': False,
                 'frame_info': frame_info,
+                'status': 'numerical_failure',
                 'error': f'Unexpected error: {str(e)}'
             }
 
@@ -598,6 +651,8 @@ class ImprovedVisualSLAM:
 
             summary = {
                 'num_poses': len(self.trajectory),
+                'distance_scope': 'connected_initial_prefix',
+                'whole_run_complete': not any(not r['success'] for r in self.frame_results),
                 'total_distance_m': total_distance,
                 'start_position': trajectory[0],
                 'end_position': trajectory[-1],
@@ -680,7 +735,7 @@ class ImprovedVisualSLAM:
         ax.set_ylabel('Y Position (m)')
         ax.set_zlabel('Z Position (m)')
         ax.set_title(f'Working Visual SLAM 3D Trajectory\n'
-                    f'Total Distance: {total_distance:.2f}m | '
+                    f'Connected initial segment distance: {total_distance:.2f}m | '
                     f'Poses: {len(positions)} | '
                     f'Max Step: {max_distance_step:.3f}m')
 

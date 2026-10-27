@@ -39,10 +39,14 @@ from mpl_toolkits.mplot3d import Axes3D  # noqa: F401
 
 # ── Output / dataset paths ─────────────────────────────────────────────────────
 OUTPUT_DIR   = Path("/media/hitang-desai/T7 Shield/slam_analysis/dev_run")
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+# Output directories are created only when main() runs.
 
 DATASET_PATH = "/media/hitang-desai/T7 Shield/LuSNAR/Moon_1"
-GT_FILE      = f"{DATASET_PATH}/gt.txt"
+# Environment overrides support bounded, reproducible runs on either OS.
+DATASET_PATH = os.environ.get('LUSNAR_DATASET_PATH', DATASET_PATH)
+OUTPUT_DIR = Path(os.environ.get('VO_OUTPUT_DIR', str(OUTPUT_DIR)))
+MAX_PAIRS = int(os.environ['VO_MAX_PAIRS']) if 'VO_MAX_PAIRS' in os.environ else None
+GT_FILE = f"{DATASET_PATH}/gt.txt"
 
 # ── Camera — LuSNAR stereo spec → CAHV ────────────────────────────────────────
 _F  = 610.17784
@@ -122,6 +126,8 @@ class LuSNARLoader:
                 'frame_t1_index':  i + 1,
                 'frame_t_number':  self.stereo_pairs[i]['frame_number'],
                 'frame_t1_number': self.stereo_pairs[i + 1]['frame_number'],
+                'frame_t_timestamp_ns': self.stereo_pairs[i]['frame_number'],
+                'frame_t1_timestamp_ns': self.stereo_pairs[i + 1]['frame_number'],
                 'left_t':   left_t,  'right_t':  right_t,
                 'left_t1':  left_t1, 'right_t1': right_t1,
                 'pair_t_info':  self.stereo_pairs[i],
@@ -149,40 +155,16 @@ class LuSNARLoader:
 # GROUND TRUTH LOADER
 # ═══════════════════════════════════════════════════════════════════════════════
 
-def load_gt(path):
-    """Load GT — format: timestamp_ns,x,y,z,qw,qx,qy,qz,..."""
-    poses    = []
-    timestamps = []
-    with open(path) as f:
-        reader = csv.reader(f)
-        for row in reader:
-            if not row or row[0].strip().startswith('#'):
-                continue
-            try:
-                ts = int(float(row[0]))
-                x, y, z = float(row[1]), float(row[2]), float(row[3])
-                qw, qx, qy, qz = float(row[4]), float(row[5]), float(row[6]), float(row[7])
-                R = Rotation.from_quat([qx, qy, qz, qw]).as_matrix()
-                T = np.eye(4, dtype=np.float64)
-                T[:3, :3] = R
-                T[:3,  3] = [x, y, z]
-                poses.append(T)
-                timestamps.append(ts)
-            except (ValueError, IndexError):
-                continue
-    return poses, timestamps
+def load_gt(path, quaternion_direction=None):
+    from visual_slam.evaluation import load_ground_truth
+    return load_ground_truth(path, quaternion_direction)
 
 
 def match_gt_to_images(gt_poses, gt_timestamps, image_timestamps):
-    """For each image timestamp, find nearest GT pose (within 1ms)."""
-    gt_ts = np.array(gt_timestamps)
-    matched = []
-    for img_ts in image_timestamps:
-        idx = np.argmin(np.abs(gt_ts - img_ts))
-        if abs(int(gt_ts[idx]) - img_ts) > 1_000_000:
-            raise RuntimeError(f"No GT within 1ms of image ts {img_ts}")
-        matched.append(gt_poses[idx])
-    return matched
+    from visual_slam.evaluation import associate_timestamps
+    if len(gt_poses) != len(gt_timestamps):
+        raise ValueError('GT pose/timestamp count mismatch')
+    return [gt_poses[i] for i in associate_timestamps(image_timestamps, gt_timestamps)]
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -214,7 +196,9 @@ def infer_failure_stage(result):
 # METRICS
 # ═══════════════════════════════════════════════════════════════════════════════
 
-def compute_ate_umeyama(est_poses, gt_poses):
+def compute_ate_umeyama(est_poses, gt_poses, *, confirmed_common_frame=False):
+    if not confirmed_common_frame or len(est_poses) != len(gt_poses) or len(est_poses) < 2:
+        raise ValueError('Explicit common frame and associated nonempty equal-length poses required')
     est_t = np.array([p[:3, 3] for p in est_poses])
     gt_t  = np.array([p[:3, 3] for p in gt_poses])
     est_c = est_t - est_t.mean(0)
@@ -228,8 +212,10 @@ def compute_ate_umeyama(est_poses, gt_poses):
     return errs, R_align, gt_t.mean(0) - R_align @ est_t.mean(0)
 
 
-def compute_rpe(est_poses, gt_poses, delta=1):
-    n = min(len(est_poses), len(gt_poses)) - delta
+def compute_rpe(est_poses, gt_poses, delta=1, *, confirmed_common_frame=False):
+    if not confirmed_common_frame or len(est_poses) != len(gt_poses) or delta < 1 or len(est_poses) <= delta:
+        raise ValueError('Explicit common frame and associated equal-length poses required')
+    n = len(est_poses) - delta
     t_errs, r_errs = [], []
     for i in range(n):
         Q_e = np.linalg.inv(est_poses[i]) @ est_poses[i + delta]
@@ -1012,6 +998,7 @@ def build_report(
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def main():
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     run_ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     print("=" * 70)
     print("SLAM DIAGNOSTIC ANALYSIS — LuSNAR Moon_1 Full Sequence")
@@ -1021,7 +1008,7 @@ def main():
     from visual_slam.slam_enhanced import EnhancedVisualSLAMWithLoopClosure
 
     # ── Build loader ─────────────────────────────────────────────────────────
-    loader = LuSNARLoader(DATASET_PATH)   # all 1094 frames
+    loader = LuSNARLoader(DATASET_PATH, num_frames=MAX_PAIRS)
     image_timestamps = [p['frame_number'] for p in loader.stereo_pairs]
     total_pairs = len(loader) - 1  # 1093
 
@@ -1032,20 +1019,15 @@ def main():
     print(f"  {len(gt_per_image)} GT poses matched to {len(image_timestamps)} images")
 
     # ── Initialise SLAM ──────────────────────────────────────────────────────
-    # Seed initial pose from first GT entry so the SLAM body frame is aligned
-    # with the world frame from the start. The GT rotation at frame 0 is nearly
-    # identity (~0.8°), but using it exactly removes any initial misalignment.
-    initial_pose = gt_per_image[0] if gt_per_image else None
-    print("\nInitialising SLAM...")
-    if initial_pose is not None:
-        t0 = initial_pose[:3, 3]
-        print(f"  Initial pose from GT: pos=[{t0[0]:.4f},{t0[1]:.4f},{t0[2]:.4f}] m")
+    # GT is evaluation-only. Physical GT origin/orientation remain unverified.
+    initial_pose = None
+    print("Initialising VO in its own reference frame...")
     np.random.seed(42)
     cv2.setRNGSeed(42)
     slam = EnhancedVisualSLAMWithLoopClosure(
         LEFT_CAHV, RIGHT_CAHV,
-        use_gtsam=True,
-        enable_loop_closure=True,
+        use_gtsam=False,
+        enable_loop_closure=False,
         show_lines=False,
         output_dir=OUTPUT_DIR,
         initial_pose=initial_pose,
@@ -1078,6 +1060,11 @@ def main():
                 'pair_number': pair_num,
                 'frame_info': pair_data,
                 'error': f'Unexpected: {str(e)}',
+                'status': 'numerical_failure',
+                'source_frame_id': pair_data['frame_t_number'],
+                'target_frame_id': pair_data['frame_t1_number'],
+                'source_timestamp_ns': pair_data.get('frame_t_timestamp_ns'),
+                'target_timestamp_ns': pair_data.get('frame_t1_timestamp_ns'),
             }
             print(f"  FRAME {pair_num} FAILED: {e}")
         sequence_results.append(result)
@@ -1086,216 +1073,17 @@ def main():
     est_trajectory = [p.copy() for p in slam.trajectory]
     print(f"\nRun complete in {wall_time:.1f}s. Trajectory length: {len(est_trajectory)} poses.")
 
-    # ── Build per-frame records ──────────────────────────────────────────────
-    per_frame_records = []
-    for i, result in enumerate(sequence_results):
-        psum  = result.get('pose_estimation_summary', {}) or {}
-        lc    = result.get('loop_closure_result',    {}) or {}
-        lc_info = lc.get('loop_closure_info', {}) or {}
-        rec = {
-            'pair_idx':              i,
-            'frame_t':               result.get('frame_info', {}).get('frame_t_number',  i)   if result.get('frame_info') else i,
-            'frame_t1':              result.get('frame_info', {}).get('frame_t1_number', i+1) if result.get('frame_info') else i+1,
-            'success':               result.get('success', False),
-            'processing_time_s':     result.get('enhanced_processing_time', result.get('processing_time', float('nan'))),
-            'error_msg':             result.get('error', ''),
-            'failure_stage':         infer_failure_stage(result),
-            'num_features':          result.get('num_features', 0),
-            'num_3d_corr':           result.get('num_3d_correspondences', 0),
-            'chosen_method':         result.get('chosen_method', 'none'),
-            'num_inliers':           psum.get('num_inliers', 0),
-            'inlier_ratio':          psum.get('inlier_ratio', 0.0),
-            'reprojection_err':      psum.get('mean_error', float('nan')),
-            'translation_m':         result.get('translation_magnitude_m', 0.0),
-            'rotation_deg':          result.get('rotation_angle_deg', 0.0),
-            'loop_closure_detected': lc.get('loop_closure_detected', False),
-            'loop_closure_confidence': lc_info.get('confidence', 0.0),
-        }
-        per_frame_records.append(rec)
-
-    # ── Align GT to trajectory ───────────────────────────────────────────────
-    # trajectory[i] = pose after processing pair i (= frame i+1)
-    # So gt_per_image[i+1] aligns to trajectory[i]
-    N = len(est_trajectory)
-    gt_aligned = gt_per_image[1 : N + 1]
-    if len(gt_aligned) < N:
-        print(f"WARNING: GT shorter than trajectory ({len(gt_aligned)} < {N}). Truncating.")
-        est_trajectory = est_trajectory[:len(gt_aligned)]
-        N = len(est_trajectory)
-
-    # ── Metrics ──────────────────────────────────────────────────────────────
-    print("\nComputing metrics...")
-    ate_errors, R_align, t_align = compute_ate_umeyama(est_trajectory, gt_aligned)
-
-    # Windowed ATE
-    window_ate = {}
-    for start in range(0, N, WINDOW):
-        end = min(start + WINDOW, N)
-        if end - start < 5:
-            continue
-        w_errs, _, _ = compute_ate_umeyama(est_trajectory[start:end], gt_aligned[start:end])
-        window_ate[f"{start}-{end}"] = {
-            'rmse':  float(np.sqrt(np.mean(w_errs**2))),
-            'mean':  float(np.mean(w_errs)),
-            'start': start, 'end': end,
-        }
-
-    rpe1_t,  rpe1_r  = compute_rpe(est_trajectory, gt_aligned, delta=1)
-    rpe10_t, rpe10_r = compute_rpe(est_trajectory, gt_aligned, delta=10)
-
-    positions   = np.array([p[:3, 3] for p in est_trajectory])
-    path_lens   = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(positions, axis=0), axis=1))])
-    total_path  = float(path_lens[-1])
-    drift_pct   = (float(ate_errors[-1]) / total_path * 100) if total_path > 0 else 0.0
-
-    gt_pos      = np.array([p[:3, 3] for p in gt_aligned])
-    est_steps   = np.linalg.norm(np.diff(positions, axis=0), axis=1)
-    gt_steps    = np.linalg.norm(np.diff(gt_pos, axis=0), axis=1)
-    scale       = est_steps / (gt_steps + 1e-9)
-
-    # Problematic frames
-    worst_ate_top10 = sorted(
-        [(float(ate_errors[i]), i) for i in range(N)], reverse=True
-    )[:10]
-
-    ate_diffs = np.diff(ate_errors)
-    spike_th  = np.mean(np.abs(ate_diffs)) + 3 * np.std(ate_diffs)
-    spike_frames = [i + 1 for i, d in enumerate(ate_diffs) if abs(d) > spike_th]
-
-    low_feat_frames = [r['pair_idx'] for r in per_frame_records
-                       if r['success'] and r['num_features'] < 50]
-
-    missed_lc = []
-    for i in range(30, N):
-        dists = np.linalg.norm(positions[:max(0, i-20)] - positions[i], axis=1) \
-                if i > 20 else np.array([float('inf')])
-        if len(dists) == 0:
-            continue
-        min_d = float(np.min(dists))
-        if min_d < 2.0 and not per_frame_records[i]['loop_closure_detected']:
-            missed_lc.append({
-                'frame': i,
-                'closest_past_frame': int(np.argmin(dists)),
-                'distance_m': min_d,
-            })
-
-    lc_frames   = [r['pair_idx'] for r in per_frame_records if r['loop_closure_detected']]
-    failed_fr   = [r['pair_idx'] for r in per_frame_records if not r['success']]
-    pb          = pipeline_breakdown(per_frame_records)
-    n_success   = pb['successful']
-    n_failed    = pb['failed']
-
-    # Fill ATE into per-frame records (only for successful frames with trajectory entries)
-    for r in per_frame_records:
-        idx = r['pair_idx']
-        r['ate_error_m']   = float(ate_errors[idx])   if idx < len(ate_errors) else float('nan')
-        r['rpe1_trans_m']  = float(rpe1_t[idx])       if idx < len(rpe1_t)    else float('nan')
-        r['rpe1_rot_deg']  = float(rpe1_r[idx])       if idx < len(rpe1_r)    else float('nan')
-        r['scale_ratio']   = float(scale[idx])         if idx < len(scale)     else float('nan')
-
-    # ── Save CSV ─────────────────────────────────────────────────────────────
-    csv_path = OUTPUT_DIR / 'per_frame_diagnostics.csv'
-    fieldnames = [
-        'pair_idx', 'frame_t', 'frame_t1', 'success', 'failure_stage',
-        'processing_time_s', 'num_features', 'num_3d_corr', 'chosen_method',
-        'num_inliers', 'inlier_ratio', 'reprojection_err', 'translation_m',
-        'rotation_deg', 'ate_error_m', 'rpe1_trans_m', 'rpe1_rot_deg',
-        'scale_ratio', 'loop_closure_detected', 'loop_closure_confidence',
-    ]
-    with open(csv_path, 'w', newline='') as f:
-        w = csv.DictWriter(f, fieldnames=fieldnames, extrasaction='ignore')
-        w.writeheader()
-        w.writerows(per_frame_records)
-    print(f"  CSV saved: {csv_path}")
-
-    # ── Save full metrics JSON ────────────────────────────────────────────────
-    def _rpe_dict(t, r):
-        return {
-            'trans_rmse': float(np.sqrt(np.mean(t**2))),
-            'trans_mean': float(np.mean(t)),
-            'trans_max':  float(np.max(t)),
-            'rot_rmse_deg': float(np.sqrt(np.mean(r**2))),
-            'rot_mean_deg': float(np.mean(r)),
-        }
-
-    pb_json = {k: v for k, v in pb.items() if k != 'processing_time_s'}
-    pt      = pb['processing_time_s']
-    pb_json['processing_time_s'] = {k: v for k, v in pt.items() if k != 'per_frame'}
-
-    metrics = {
-        "run_info": {
-            "dataset":                "LuSNAR Moon_1",
-            "total_frames":           len(loader),
-            "total_pairs_attempted":  total_pairs,
-            "wall_time_seconds":      round(wall_time, 2),
-            "timestamp":              run_ts,
-        },
-        "overall_accuracy": {
-            "ate": {
-                "rmse": float(np.sqrt(np.mean(ate_errors**2))),
-                "mean": float(np.mean(ate_errors)),
-                "max":  float(np.max(ate_errors)),
-                "std":  float(np.std(ate_errors)),
-                "worst_frame": int(np.argmax(ate_errors)),
-            },
-            "rpe_stride1":          _rpe_dict(rpe1_t, rpe1_r),
-            "rpe_stride10":         _rpe_dict(rpe10_t, rpe10_r),
-            "drift_percent_of_path": round(drift_pct, 4),
-            "total_path_length_m":   round(total_path, 4),
-            "final_ate_m":           round(float(ate_errors[-1]), 6),
-        },
-        "windowed_ate":    window_ate,
-        "scale_analysis": {
-            "mean_scale_ratio":       float(np.mean(scale)),
-            "std_scale_ratio":        float(np.std(scale)),
-            "frames_underestimating": int(np.sum(scale < 0.9)),
-            "frames_overestimating":  int(np.sum(scale > 1.1)),
-        },
-        "pipeline_breakdown": pb_json,
-        "problematic_frames": {
-            "worst_ate_top10":          [{'ate': a, 'frame': f} for a, f in worst_ate_top10],
-            "ate_spike_frames":          spike_frames[:20],
-            "low_feature_frames":        low_feat_frames[:20],
-            "missed_lc_candidates_top10": missed_lc[:10],
-        }
-    }
-    json_str = json.dumps(metrics, indent=2)
-    json.loads(json_str)  # validate
-    with open(OUTPUT_DIR / 'full_metrics.json', 'w') as f:
-        f.write(json_str)
-    print(f"  JSON saved: {OUTPUT_DIR / 'full_metrics.json'}")
-
-    # ── Plots ─────────────────────────────────────────────────────────────────
-    print("\nGenerating plots...")
-    plot_trajectory_top_down(gt_aligned, est_trajectory, ate_errors, lc_frames, spike_frames)
-    plot_trajectory_3d(gt_aligned, est_trajectory, ate_errors)
-    plot_ate_over_sequence(ate_errors, window_ate, lc_frames, spike_frames, failed_fr)
-    plot_rpe_analysis(rpe1_t, rpe1_r, rpe10_t, rpe10_r)
-    plot_pipeline_health(per_frame_records)
-    plot_failure_analysis(per_frame_records)
-    scale_arr = plot_scale_drift(est_trajectory, gt_aligned)
-    plot_loop_closure_map(est_trajectory, [r for r in per_frame_records if r['loop_closure_detected']], missed_lc)
-    plot_processing_time(per_frame_records)
-
-    # ── Diagnostic report ─────────────────────────────────────────────────────
-    print("\nBuilding diagnostic report...")
-    report = build_report(
-        run_ts, total_pairs, n_success,
-        wall_time, ate_errors, window_ate,
-        rpe1_t, rpe1_r, rpe10_t, rpe10_r,
-        total_path, drift_pct,
-        pb, scale_arr,
-        worst_ate_top10, spike_frames, low_feat_frames, missed_lc,
-        n_failed,
-    )
-
-    report_path = OUTPUT_DIR / 'diagnostic_report.txt'
-    with open(report_path, 'w') as f:
-        f.write(report + "\n")
-
-    print("\n" + report)
-    print(f"\nAll outputs saved to: {OUTPUT_DIR.resolve()}")
-    sys.exit(0)
+    # One shared, identity-aware evaluator replaces ordinal slicing and legacy
+    # accuracy plots. Unverified physical frames produce null accuracy metrics.
+    from visual_slam.evaluation import write_evaluation_bundle
+    report = write_evaluation_bundle(OUTPUT_DIR, slam.original_slam,
+        sequence_results, gt_poses_full, gt_timestamps,
+        metadata={'entry_point': __file__, 'dataset_path': str(DATASET_PATH),
+                  'wall_time_s': wall_time, 'numpy_seed': 42, 'opencv_seed': 42,
+                  'loop_closure': False, 'gtsam': False})
+    print(f"Tracking: {report['successful_estimates']}/{report['attempts']}")
+    print(f"GT accuracy: {report['accuracy_status']} — {report['accuracy_reason']}")
+    print(f"Identity-preserving results saved to {OUTPUT_DIR}")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,8 @@
+# Tested with Python 3.10.18 on Windows. GTSAM deliberately omitted: tests and
+# bounded VO use the existing manual triangulator. Full GTSAM remains separate.
+numpy==2.2.6
+# Existing runtime reports cv2 4.12.0; wheel build metadata is unavailable.
+opencv-python==4.12.0.*
+scipy==1.15.3
+scikit-learn==1.7.2
+matplotlib==3.10.3

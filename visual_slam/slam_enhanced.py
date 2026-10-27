@@ -41,6 +41,7 @@ class EnhancedVisualSLAMWithLoopClosure:
 
         # Frame tracking
         self.current_frame_id = 0
+        self.current_image_id = None  # actual image identity, unlike legacy graph attempt counter
 
         # Loop closure components
         if enable_loop_closure:
@@ -120,6 +121,7 @@ class EnhancedVisualSLAMWithLoopClosure:
         original_result = self.original_slam.process_frame_pair(
             left_t, right_t, left_t1, right_t1, frame_info
         )
+        self.current_image_id = original_result.get('target_frame_id')
 
         # 2. Add optimizer type information
         optimizer_type = "GTSAM Factor Graph" if self.use_gtsam else "Custom Least Squares"
@@ -127,7 +129,8 @@ class EnhancedVisualSLAMWithLoopClosure:
 
         # 3. Add loop closure processing if enabled and successful
         loop_closure_result = {}
-        if self.enable_loop_closure and original_result.get('success', False):
+        if (self.enable_loop_closure and original_result.get('success', False)
+                and original_result.get('connected_to_initial', False)):
             try:
                 print("Adding loop closure processing...")
 

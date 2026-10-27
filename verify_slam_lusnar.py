@@ -42,7 +42,7 @@ GT_FILE       = SEQUENCE_PATH + "/gt.txt"
 NUM_FRAMES    = 20
 OUTPUT_DIR    = "./verification_results"
 
-os.makedirs(OUTPUT_DIR, exist_ok=True)
+# Output directories are created only by main().
 
 # ── CAHV camera parameters derived from LuSNAR stereo camera spec:
 #    Resolution: 1024x1024, FOV: 80°x80°, Baseline: 310 mm, Focal length: 610.17784 px
@@ -139,6 +139,8 @@ class LuSNARLoader:
                 'frame_t1_index':  i + 1,
                 'frame_t_number':  self.stereo_pairs[i]['frame_number'],
                 'frame_t1_number': self.stereo_pairs[i + 1]['frame_number'],
+                'frame_t_timestamp_ns': self.stereo_pairs[i]['frame_number'],
+                'frame_t1_timestamp_ns': self.stereo_pairs[i + 1]['frame_number'],
                 'left_t':   left_t,
                 'right_t':  right_t,
                 'left_t1':  left_t1,
@@ -172,41 +174,10 @@ class LuSNARLoader:
 # We match GT rows to image timestamps.
 # ═══════════════════════════════════════════════════════════════════════════════
 
-def load_gt_lusnar(gt_path: str, image_timestamps: list) -> list:
-    """
-    Load GT poses for the given image timestamps.
-    gt.txt has a header row (#...) then rows:
-        timestamp_ns, x, y, z, qw, qx, qy, qz, ...
-    Returns list of 4x4 np.float64 arrays, one per image_timestamp.
-    """
-    gt_by_ts = {}
-    with open(gt_path) as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith('#'):
-                continue
-            parts = line.split(',')
-            ts = int(float(parts[0]))  # nanosecond timestamp
-            x, y, z = float(parts[1]), float(parts[2]), float(parts[3])
-            qw, qx, qy, qz = float(parts[4]), float(parts[5]), float(parts[6]), float(parts[7])
-            R = Rotation.from_quat([qx, qy, qz, qw]).as_matrix()
-            T = np.eye(4, dtype=np.float64)
-            T[:3, :3] = R
-            T[:3,  3] = [x, y, z]
-            gt_by_ts[ts] = T
-
-    poses = []
-    for ts in image_timestamps:
-        if ts in gt_by_ts:
-            poses.append(gt_by_ts[ts])
-        else:
-            # nearest-neighbour fallback (timestamps may differ by a few ns)
-            nearest = min(gt_by_ts.keys(), key=lambda k: abs(k - ts))
-            if abs(nearest - ts) < 1_000_000:  # within 1 ms
-                poses.append(gt_by_ts[nearest])
-            else:
-                raise RuntimeError(f"No GT found within 1ms of image timestamp {ts}")
-    return poses
+def load_gt_lusnar(gt_path, image_timestamps, quaternion_direction=None):
+    from visual_slam.evaluation import load_ground_truth, associate_timestamps
+    poses, timestamps = load_ground_truth(gt_path, quaternion_direction)
+    return [poses[i] for i in associate_timestamps(image_timestamps, timestamps)]
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -241,14 +212,24 @@ def run_slam_system(slam_instance, loader, num_frames: int, label: str):
                 pair_data['left_t1'], pair_data['right_t1'],
                 frame_info=pair_data,
             )
+            result.setdefault('frame_info', pair_data)
+            result['source_frame_id'] = pair_data['frame_t_number']
+            result['target_frame_id'] = pair_data['frame_t1_number']
+            result['source_timestamp_ns'] = pair_data.get('frame_t_timestamp_ns')
+            result['target_timestamp_ns'] = pair_data.get('frame_t1_timestamp_ns')
             result['pair_number'] = pair_num
-            result['success']     = True
+            result['success']     = bool(result.get('success', False))
             sequence_results.append(result)
-            success_count += 1
+            success_count += int(result['success'])
         except Exception as e:
             print(f"[{label}] FRAME {pair_num} FAILED: {e}")
             traceback.print_exc()
-            sequence_results.append({'pair_number': pair_num, 'success': False})
+            sequence_results.append({'pair_number': pair_num, 'success': False,
+                'frame_info': pair_data, 'status': 'numerical_failure', 'error': str(e),
+                'source_frame_id': pair_data['frame_t_number'],
+                'target_frame_id': pair_data['frame_t1_number'],
+                'source_timestamp_ns': pair_data.get('frame_t_timestamp_ns'),
+                'target_timestamp_ns': pair_data.get('frame_t1_timestamp_ns')})
 
     trajectory = [p.copy() for p in slam_instance.trajectory]
     return trajectory, sequence_results, success_count
@@ -287,8 +268,10 @@ def compare_trajectories(traj_a, traj_b, label_a="Monolith", label_b="Refactored
     return max_t_diff, max_r_diff, passed, per_frame_t
 
 
-def compute_ate(estimated_poses, gt_poses):
-    n = min(len(estimated_poses), len(gt_poses))
+def compute_ate(estimated_poses, gt_poses, *, confirmed_common_frame=False):
+    if not confirmed_common_frame or len(estimated_poses) != len(gt_poses) or len(gt_poses) < 2:
+        raise ValueError('Explicit common frame and associated equal-length poses required')
+    n = len(estimated_poses)
     est_t = np.array([p[:3, 3] for p in estimated_poses[:n]])
     gt_t  = np.array([p[:3, 3] for p in gt_poses[:n]])
 
@@ -318,8 +301,10 @@ def compute_ate(estimated_poses, gt_poses):
     }
 
 
-def compute_rpe(estimated_poses, gt_poses, delta=1):
-    n = min(len(estimated_poses), len(gt_poses)) - delta
+def compute_rpe(estimated_poses, gt_poses, delta=1, *, confirmed_common_frame=False):
+    if not confirmed_common_frame or len(estimated_poses) != len(gt_poses) or delta < 1 or len(gt_poses) <= delta:
+        raise ValueError('Explicit common frame and associated equal-length poses required')
+    n = len(estimated_poses) - delta
     trans_errors = []
     rot_errors   = []
 
@@ -543,6 +528,7 @@ def build_report(seq_name, num_frames, gt_format,
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def main():
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
     print("=" * 70)
     print("SLAM VERIFICATION: Monolith vs Refactored on LuSNAR Moon_1")
     print("=" * 70)
@@ -562,6 +548,8 @@ def main():
 
     # ── Load monolith module ─────────────────────────────────────────────────
     print("\nLoading monolith module...")
+    mono_results, ref_results = [], []
+    mono_slam, ref_slam = None, None
     mono_module = None
     mono_traj   = []
     mono_success = 0
@@ -584,11 +572,11 @@ def main():
             cv.setRNGSeed(42)    # fix OpenCV solvePnPRansac non-determinism
             mono_slam = mono_module.EnhancedVisualSLAMWithLoopClosure(
                 LEFT_CAHV, RIGHT_CAHV,
-                use_gtsam=True,
-                enable_loop_closure=True,
+                use_gtsam=False,
+                enable_loop_closure=False,
                 show_lines=False,
             )
-            mono_traj, _, mono_success = run_slam_system(
+            mono_traj, mono_results, mono_success = run_slam_system(
                 mono_slam, loader_mono, NUM_FRAMES, "MONOLITH"
             )
         except Exception as e:
@@ -608,11 +596,11 @@ def main():
         cv.setRNGSeed(42)    # same OpenCV seed
         ref_slam = RefSLAM(
             LEFT_CAHV, RIGHT_CAHV,
-            use_gtsam=True,
-            enable_loop_closure=True,
+            use_gtsam=False,
+            enable_loop_closure=False,
             show_lines=False,
         )
-        ref_traj, _, ref_success = run_slam_system(
+        ref_traj, ref_results, ref_success = run_slam_system(
             ref_slam, loader_ref, NUM_FRAMES, "REFACTORED"
         )
     except ImportError as e:
@@ -622,142 +610,19 @@ def main():
         print(f"  ERROR running refactored SLAM: {e}")
         traceback.print_exc()
 
-    # ── Trajectory alignment: both should start at identity-like pose ────────
-    # SLAM trajectory has one pose per frame (not per pair), starting from frame 0.
-    # GT has one pose per frame. We align counts.
-    n_gt   = len(gt_poses)
-    n_mono = len(mono_traj)
-    n_ref  = len(ref_traj)
-
-    print(f"\nTrajectory lengths: GT={n_gt}, Monolith={n_mono}, Refactored={n_ref}")
-
-    # Use the minimum available length for ATE/RPE
-    n_common = min(n_gt, n_mono, n_ref) if (n_mono > 0 and n_ref > 0) else 0
-
-    # ── Equivalence check ────────────────────────────────────────────────────
-    eq_max_t = eq_max_r = 0.0
-    eq_pass  = False
-    per_frame_t_diff = []
-
-    if n_mono > 0 and n_ref > 0:
-        n_eq = min(n_mono, n_ref)
-        eq_max_t, eq_max_r, eq_pass, per_frame_t_diff = compare_trajectories(
-            mono_traj[:n_eq], ref_traj[:n_eq]
-        )
-    else:
-        print("WARNING: Cannot compare — one or both trajectories are empty.")
-
-    # ── ATE / RPE ────────────────────────────────────────────────────────────
-    empty_ate = {'rmse': 0.0, 'mean': 0.0, 'max': 0.0, 'std': 0.0, 'per_frame': []}
-    empty_rpe = {
-        'translation_rmse': 0.0, 'translation_mean': 0.0, 'translation_max': 0.0,
-        'rotation_rmse_deg': 0.0, 'rotation_mean_deg': 0.0, 'rotation_max_deg': 0.0,
-        'per_frame_trans': [], 'per_frame_rot_deg': [],
-    }
-
-    if n_mono > 1 and n_gt > 1:
-        mono_ate = compute_ate(mono_traj, gt_poses)
-        mono_rpe = compute_rpe(mono_traj, gt_poses)
-    else:
-        mono_ate, mono_rpe = empty_ate.copy(), empty_rpe.copy()
-
-    if n_ref > 1 and n_gt > 1:
-        ref_ate = compute_ate(ref_traj, gt_poses)
-        ref_rpe = compute_rpe(ref_traj, gt_poses)
-    else:
-        ref_ate, ref_rpe = empty_ate.copy(), empty_rpe.copy()
-
-    # ── Save trajectory CSVs ─────────────────────────────────────────────────
-    save_trajectory_csv(mono_traj, f"{OUTPUT_DIR}/trajectory_monolith.csv")
-    save_trajectory_csv(ref_traj,  f"{OUTPUT_DIR}/trajectory_refactored.csv")
-    save_trajectory_csv(gt_poses,  f"{OUTPUT_DIR}/trajectory_gt.csv")
-    print(f"\nTrajectory CSVs saved to {OUTPUT_DIR}/")
-
-    # ── Plots ────────────────────────────────────────────────────────────────
-    use_mono_traj = mono_traj if n_mono > 0 else [np.eye(4)]
-    use_ref_traj  = ref_traj  if n_ref  > 0 else [np.eye(4)]
-    use_gt_poses  = gt_poses  if n_gt   > 0 else [np.eye(4)]
-
-    plot_trajectory_2d(use_gt_poses, use_mono_traj, use_ref_traj,
-                       mono_ate, ref_ate,
-                       f"{OUTPUT_DIR}/trajectory_comparison_2d.png")
-
-    plot_ate_per_frame(mono_ate, ref_ate, f"{OUTPUT_DIR}/ate_per_frame.png")
-
-    plot_rpe_per_frame(mono_rpe, ref_rpe, f"{OUTPUT_DIR}/rpe_per_frame.png")
-
-    plot_trajectory_3d(use_gt_poses, use_mono_traj, use_ref_traj,
-                       f"{OUTPUT_DIR}/trajectory_3d.png")
-
-    plot_equivalence_diff(per_frame_t_diff if per_frame_t_diff else [0.0],
-                          f"{OUTPUT_DIR}/equivalence_diff.png")
-
-    print(f"All plots saved to {OUTPUT_DIR}/")
-
-    # ── Metrics JSON ─────────────────────────────────────────────────────────
-    def _rpe_summary(rpe):
-        return {
-            'translation_rmse': rpe['translation_rmse'],
-            'translation_mean': rpe['translation_mean'],
-            'translation_max':  rpe['translation_max'],
-            'rotation_rmse_deg': rpe['rotation_rmse_deg'],
-            'rotation_mean_deg': rpe['rotation_mean_deg'],
-            'rotation_max_deg':  rpe['rotation_max_deg'],
-        }
-
-    def _ate_summary(ate):
-        return {k: ate[k] for k in ('rmse', 'mean', 'max', 'std')}
-
-    metrics = {
-        "dataset":             "LuSNAR",
-        "sequence":            "Moon_1",
-        "num_frames_processed": NUM_FRAMES,
-        "gt_format":           "Custom (timestamp,x,y,z,qw,qx,qy,qz,...)",
-        "equivalence": {
-            "max_translation_diff_m":  eq_max_t,
-            "max_rotation_diff_deg":   eq_max_r,
-            "pass":                    eq_pass,
-        },
-        "monolith_vs_gt": {
-            "ate": _ate_summary(mono_ate),
-            "rpe": _rpe_summary(mono_rpe),
-        },
-        "refactored_vs_gt": {
-            "ate": _ate_summary(ref_ate),
-            "rpe": _rpe_summary(ref_rpe),
-        },
-        "success_rate": {
-            "monolith":   f"{mono_success}/{NUM_FRAMES}",
-            "refactored": f"{ref_success}/{NUM_FRAMES}",
-        }
-    }
-
-    json_path = f"{OUTPUT_DIR}/metrics_summary.json"
-    with open(json_path, 'w') as f:
-        json.dump(metrics, f, indent=2)
-
-    # Validate JSON round-trip
-    with open(json_path) as f:
-        json.loads(f.read())
-    print(f"metrics_summary.json written and validated.")
-
-    # ── Final report ─────────────────────────────────────────────────────────
-    report = build_report(
-        "Moon_1", NUM_FRAMES,
-        "Custom (ts,x,y,z,qw,qx,qy,qz,...)",
-        eq_max_t, eq_max_r, eq_pass,
-        mono_ate, mono_rpe,
-        ref_ate,  ref_rpe,
-        mono_success, ref_success,
-    )
-    print("\n" + report)
-
-    report_path = f"{OUTPUT_DIR}/verification_report.txt"
-    with open(report_path, 'w') as f:
-        f.write(report + "\n")
-    print(f"\nReport saved to {report_path}")
-
-    sys.exit(0 if eq_pass else 1)
+    # The monolith is a legacy reference, not a correctness oracle. Its pose
+    # identities after failure cannot be reconstructed by truncating arrays.
+    from visual_slam.evaluation import write_evaluation_bundle, load_ground_truth as read_gt
+    full_gt, gt_timestamps = read_gt(GT_FILE)
+    for label, instance, results in [('monolith', mono_slam, mono_results),
+                                      ('refactored', ref_slam, ref_results)]:
+        core = getattr(instance, 'original_slam', instance)
+        report = write_evaluation_bundle(Path(OUTPUT_DIR)/label, core, results,
+            full_gt, gt_timestamps, metadata={'implementation': label,
+                'entry_point': __file__, 'dataset_path': str(SEQUENCE_PATH),
+                'numpy_seed': 42, 'opencv_seed': 42, 'loop_closure': False})
+        print(f"{label}: {report['successful_estimates']}/{report['attempts']} successful; "
+              f"accuracy {report['accuracy_status']}: {report['accuracy_reason']}")
 
 
 if __name__ == "__main__":

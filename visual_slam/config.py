@@ -71,6 +71,9 @@ class DatasetAdaptiveParameters:
 
             # RANSAC parameters in mm
             'ransac_iterations': 1000,
+            # Consensus must exceed the minimal sample and cover at least half.
+            'pose_min_inliers': 4,
+            'pose_min_inlier_ratio': 0.5,
             'ransac_threshold_mm': 500.0,
         }
 
