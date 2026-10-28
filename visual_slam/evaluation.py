@@ -220,6 +220,7 @@ def write_evaluation_bundle(output_dir, core, attempts, gt_poses, gt_timestamps,
             report['cahv_calibration'][side] = {key: np.asarray(getattr(camera,key)).tolist()
                                                for key in ('C','A','H','V')}
     report['pose_frame'] = getattr(core,'pose_frame','unknown_legacy_frame')
+    report['correspondence_filter'] = getattr(getattr(core,'correspondence_finder',None),'filter_model',None)
     report['triangulation_backend'] = getattr(getattr(core,'triangulator',None),'backend',None)
     report['T_body_left'] = (core.T_body_left.tolist() if getattr(core,'T_body_left',None) is not None else None)
     report['extrinsic_provenance'] = getattr(core,'extrinsic_provenance',None)

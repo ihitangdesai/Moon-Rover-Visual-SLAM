@@ -11,8 +11,11 @@ from visual_slam.config import DatasetAdaptiveParameters
 class Enhanced3DCorrespondenceFinder:
     """Enhanced 3D correspondence finder with complete 3-stage validation."""
 
-    def __init__(self, adaptive_params: DatasetAdaptiveParameters):
+    def __init__(self, adaptive_params: DatasetAdaptiveParameters, rigid_estimator=None):
         self.params = adaptive_params
+        self.rigid_estimator = rigid_estimator
+        self.filter_model = "rigid_consensus"
+        self.last_rigid_summary = None
 
     def find_3d_correspondences(self,
                               temporal_matches: List,
@@ -78,9 +81,8 @@ class Enhanced3DCorrespondenceFinder:
 
         if len(validated_correspondences) == 0:
             print("      No correspondences passed validation")
-            return self._relaxed_correspondence_finding(
-                temporal_matches, kp_to_3d_t, kp_to_3d_t1, left_kp_t, left_kp_t1
-            )
+            # Rejected geometry must not be revived by a relaxed fallback.
+            return [], [], []
 
         corresponding_3d_t = [corr[0] for corr in validated_correspondences]
         corresponding_3d_t1 = [corr[1] for corr in validated_correspondences]
@@ -170,30 +172,21 @@ class Enhanced3DCorrespondenceFinder:
             spatial_info = [correspondence_info[i] for i in spatial_valid_indices]
             return spatial_correspondences, spatial_info
 
-        # ===== STAGE 3: STATISTICAL OUTLIER REMOVAL =====
+        # ===== STAGE 3: RIGID-TRANSFORM CONSENSUS =====
         if len(descriptor_valid_indices) > 3:
             try:
                 statistical_valid_indices = self._remove_statistical_outliers_by_indices(
                     correspondences, descriptor_valid_indices
                 )
-                print(f"         Stage 3 (Statistical): {len(statistical_valid_indices)}/{len(descriptor_valid_indices)} passed")
+                print(f"         Stage 3 (Rigid consensus): {len(statistical_valid_indices)}/{len(descriptor_valid_indices)} passed")
 
                 if len(statistical_valid_indices) > 0:
                     final_correspondences = [correspondences[i] for i in statistical_valid_indices]
                     final_info = [correspondence_info[i] for i in statistical_valid_indices]
                     return final_correspondences, final_info
-                else:
-                    # Fall back to descriptor results
-                    descriptor_correspondences = [correspondences[i] for i in descriptor_valid_indices]
-                    descriptor_info = [correspondence_info[i] for i in descriptor_valid_indices]
-                    return descriptor_correspondences, descriptor_info
-
-            except Exception as e:
-                print(f"         ?? Statistical outlier removal failed: {e}")
-                # Fall back to descriptor results
-                descriptor_correspondences = [correspondences[i] for i in descriptor_valid_indices]
-                descriptor_info = [correspondence_info[i] for i in descriptor_valid_indices]
-                return descriptor_correspondences, descriptor_info
+                return [], []
+            except (ValueError, TypeError, np.linalg.LinAlgError):
+                return [], []
         else:
             print(f"         Stage 3 (Statistical): Skipped - insufficient correspondences ({len(descriptor_valid_indices)} < 4)")
 
@@ -202,91 +195,26 @@ class Enhanced3DCorrespondenceFinder:
         descriptor_info = [correspondence_info[i] for i in descriptor_valid_indices]
         return descriptor_correspondences, descriptor_info
 
-    def _remove_statistical_outliers_by_indices(self, correspondences: List[Tuple[np.ndarray, np.ndarray]],
-                                           valid_indices: List[int]) -> List[int]:
-        """OPTIMIZED Stage 3: Statistical outlier removal using vectorized operations."""
+    def _remove_statistical_outliers_by_indices(self, correspondences, valid_indices):
+        """Filter by a common rigid transform, not by similarity of raw motion.
 
-        if len(valid_indices) < 4:
-            return valid_indices
-
-        try:
-            # Vectorized motion calculation
-            valid_correspondences = [correspondences[i] for i in valid_indices]
-
-            # Convert to numpy arrays for vectorization
-            points_t = np.array([corr[0] for corr in valid_correspondences])  # Shape: (n, 3)
-            points_t1 = np.array([corr[1] for corr in valid_correspondences])  # Shape: (n, 3)
-
-            # Calculate motion vectors for all correspondences at once
-            motions = points_t1 - points_t  # Shape: (n, 3)
-
-            # Calculate motion magnitudes
-            motion_magnitudes = np.linalg.norm(motions, axis=1)
-
-            # Use median absolute deviation for outlier detection
-            median_magnitude = np.median(motion_magnitudes)
-            mad = np.median(np.abs(motion_magnitudes - median_magnitude))
-
-            # Define outlier threshold (2.5 sigma equivalent)
-            threshold = median_magnitude + 2.5 * mad
-
-            # Filter based on motion magnitude consistency
-            inlier_mask = motion_magnitudes < threshold
-
-            # Additional direction consistency check (vectorized)
-            if np.sum(inlier_mask) > 3:
-                inlier_motions = motions[inlier_mask]
-                # Calculate mean motion direction
-                mean_motion = np.mean(inlier_motions, axis=0)
-
-                # Calculate angle between each motion and mean motion
-                motion_norms = np.linalg.norm(inlier_motions, axis=1)
-                mean_norm = np.linalg.norm(mean_motion)
-
-                # Avoid division by zero
-                valid_motion_mask = (motion_norms > 1e-6) & (mean_norm > 1e-6)
-
-                if np.sum(valid_motion_mask) > 0:
-                    valid_inlier_motions = inlier_motions[valid_motion_mask]
-                    valid_norms = motion_norms[valid_motion_mask]
-
-                    # Vectorized dot product
-                    dots = np.dot(valid_inlier_motions, mean_motion)
-                    cos_angles = dots / (valid_norms * mean_norm)
-
-                    # Filter based on direction consistency (within 45 degrees)
-                    direction_threshold = np.cos(np.pi / 4)  # 45 degrees
-                    direction_consistent = cos_angles > direction_threshold
-
-                    # Update inlier mask
-                    temp_inlier_indices = np.where(inlier_mask)[0]
-                    temp_valid_indices = temp_inlier_indices[valid_motion_mask]
-                    final_valid_indices = temp_valid_indices[direction_consistent]
-
-                    final_inlier_mask = np.zeros_like(inlier_mask, dtype=bool)
-                    final_inlier_mask[final_valid_indices] = True
-                    inlier_mask = final_inlier_mask
-
-            # Convert back to original indices
-            inlier_indices = [valid_indices[i] for i in range(len(valid_indices)) if inlier_mask[i]]
-
-            print(f"         Vectorized outlier removal: {len(inlier_indices)}/{len(valid_indices)} kept")
-
-            # Ensure minimum number of correspondences
-            if len(inlier_indices) < 3 and len(valid_indices) >= 3:
-                print(f"         Keeping top 70% by motion magnitude")
-                # Sort by motion magnitude and keep middle 70%
-                sorted_indices = sorted(range(len(valid_indices)),
-                                    key=lambda i: motion_magnitudes[i])
-                start_idx = len(sorted_indices) // 6
-                end_idx = len(sorted_indices) - len(sorted_indices) // 6
-                inlier_indices = [valid_indices[i] for i in sorted_indices[start_idx:end_idx]]
-
-            return inlier_indices if len(inlier_indices) > 0 else valid_indices
-
-        except Exception as e:
-            print(f"         Optimized outlier removal error: {e}")
-            return valid_indices
+        The injected estimator uses the existing metric RANSAC threshold and
+        success contract. A rigid scene has d_i=(R-I)X_i+t: d_i need not have
+        equal magnitudes or directions. The historical method name is retained
+        for callers, but neither the MAD gate nor the direction gate remains.
+        """
+        if self.rigid_estimator is None:
+            raise ValueError('A validated rigid-consensus estimator is required')
+        source = np.asarray([correspondences[i][0] for i in valid_indices])
+        target = np.asarray([correspondences[i][1] for i in valid_indices])
+        _, _, summary = self.rigid_estimator(source, target)
+        self.last_rigid_summary = summary
+        if summary.get('status') != 'success':
+            return []
+        indices = summary.get('inlier_indices', [])
+        if any(i < 0 or i >= len(valid_indices) for i in indices):
+            raise ValueError('Invalid consensus indices')
+        return [valid_indices[i] for i in indices]
 
     def _descriptor_based_correspondence_fallback(self, temporal_matches: List,
                                                 left_kp_t: List, left_desc_t: np.ndarray,

@@ -39,7 +39,9 @@ class ImprovedVisualSLAM:
         self.adaptive_params = DatasetAdaptiveParameters(left_cahv, right_cahv)
 
         self.triangulator = RobustTriangulator(self.left_camera, self.right_camera, self.adaptive_params, backend=triangulation_backend)
-        self.correspondence_finder = Enhanced3DCorrespondenceFinder(self.adaptive_params)
+        self.correspondence_finder = Enhanced3DCorrespondenceFinder(self.adaptive_params,
+            rigid_estimator=lambda a, b: self.estimate_pose_change_robust(
+                a, b, rng=np.random.default_rng(42)))
         self.temporal_matcher = SmartTemporalMatcher(self.adaptive_params)
         self.asift = OptimizedASIFTMatcher(self.adaptive_params)
 
@@ -168,7 +170,7 @@ class ImprovedVisualSLAM:
         return 'stationary' if (np.linalg.norm(t) <= 1e-6 and
             np.linalg.norm(R - np.eye(3)) <= 1e-6) else 'moving'
 
-    def estimate_pose_change_robust(self, points_3d_t, points_3d_t1):
+    def estimate_pose_change_robust(self, points_3d_t, points_3d_t1, rng=None):
         """Return F_(t+1) <- F_t, in metres; caller retains its inversion."""
         method = 'kabsch_ransac'
         fail = lambda status, reason='': self._pose_failure(status, method, reason)
@@ -192,7 +194,7 @@ class ImprovedVisualSLAM:
                 return fail('invalid_input', 'Invalid RANSAC configuration')
             best_mask, best_count, best_error = None, 0, np.inf
             for _ in range(iterations):
-                idx = np.random.choice(len(src), 3, replace=False)
+                idx = (np.random if rng is None else rng).choice(len(src), 3, replace=False)
                 if not self._valid_geometry(src[idx]) or not self._valid_geometry(dst[idx]):
                     continue
                 T = self._estimate_transformation_kabsch(src[idx], dst[idx])
