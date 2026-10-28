@@ -23,6 +23,7 @@ def encode(x):
 def main():
     p=argparse.ArgumentParser()
     for name in ('source','dataset','plan','output'):p.add_argument('--'+name,required=True)
+    p.add_argument('--feature-cache', action='store_true', help='Bounded deterministic extraction cache; no matching or pose caching')
     args=p.parse_args();source=Path(args.source).resolve();out=Path(args.output)
     out.mkdir(parents=True,exist_ok=False)
     sys.path.insert(0,str(source))
@@ -40,6 +41,20 @@ def main():
         folder=out/plan['name'];folder.mkdir()
         np.random.seed(42);cv2.setRNGSeed(42);cv2.setNumThreads(1)
         core=ImprovedVisualSLAM(calibration,dict(calibration,C=np.array([310.,0.,0.])),output_dir=folder,triangulation_backend='manual')
+        if args.feature_cache:
+            from collections import OrderedDict
+            feature_cache = OrderedDict()
+            extract = core.extract_features
+            def cached_extract(image):
+                key = (image.shape, image.dtype.str, hashlib.sha256(image.tobytes()).digest())
+                if key not in feature_cache:
+                    feature_cache[key] = extract(image)
+                    if len(feature_cache) > 4:
+                        feature_cache.popitem(last=False)
+                else:
+                    feature_cache.move_to_end(key)
+                return feature_cache[key]
+            core.extract_features = cached_extract
         core.visualization_system.save_stereo_matches=lambda *a,**k:None
         core.visualization_system.save_temporal_matches=lambda *a,**k:None
         state={}
