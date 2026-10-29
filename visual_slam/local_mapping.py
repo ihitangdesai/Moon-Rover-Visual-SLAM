@@ -85,6 +85,9 @@ class MapConfig:
     pixel_gate: float = 3.
     duplicate_pixels: float = 2.
     min_shared: int = 6
+    map_tracking: bool = False
+    balanced_seeding: bool = False
+    geometric_keyframes: bool = False
 
 
 def export_stereo_tracks(core, source_points, target_points, info, inliers,
@@ -201,7 +204,11 @@ class LocalMap:
             duplicate_landmark_identity=0,geometry_rejected=0,duplicate_seed_pixels=0)
         if not self.window:
             accepted={};pixels=[]
-            for t in tracks:
+            seed_tracks=tracks
+            if self.config.balanced_seeding:
+                from visual_slam.map_tracking import balanced_tracks
+                seed_tracks=balanced_tracks(self.rig,tracks,True)
+            for t in seed_tracks:
                 if self._duplicate(t.source_pixels,pixels):
                     association_counts['duplicate_source_pixels']+=1;continue
                 lm=self._seed(t.source_point,t.source_pixels,self.current_pose)
@@ -210,7 +217,17 @@ class LocalMap:
             anchor=self._add_keyframe(source_id,source_time,accepted)
             self.frames.append(dict(image_id=source_id,timestamp_ns=source_time,anchor=anchor,relative=np.eye(4)))
             self.previous_tracks=accepted
-        self.current_pose=self.current_pose@increment;self.frames_since_keyframe+=1
+        predicted=self.current_pose@increment
+        tracking={'status':'disabled','accepted':False}
+        if self.config.map_tracking:
+            from visual_slam.map_tracking import estimate_map_pose
+            tracking=estimate_map_pose(self,tracks)
+        self.current_pose=tracking['pose'].copy() if tracking['accepted'] else predicted
+        if tracking['accepted']:
+            difference=np.linalg.inv(predicted)@self.current_pose
+            tracking['vo_difference_translation_m']=float(np.linalg.norm(difference[:3,3]))
+            tracking['vo_difference_rotation_deg']=float(np.degrees(Rotation.from_matrix(difference[:3,:3]).magnitude()))
+        self.frames_since_keyframe+=1
         tracked={};used=set();pixels=[];ambiguous=0;rejected_targets=set()
         prior=[(lm,uv) for lm,uv in self.previous_tracks.values() if self.landmarks[lm].state=='active']
         prior_ids=np.array([lm for lm,uv in prior],dtype=int)
@@ -240,9 +257,17 @@ class LocalMap:
         coverage=len(tracked)/max(1,len(self.previous_tracks))
         promote=(self.frames_since_keyframe>=self.config.max_frame_gap or angle>=self.config.keyframe_rotation_deg or
                  (bool(common) and np.median(common)>=self.config.keyframe_pixels) or coverage<self.config.min_coverage)
+        decision=dict(coverage=coverage,rotation_deg=float(angle),image_displacement_px=float(np.median(common)) if common else None)
+        if self.config.geometric_keyframes:
+            from visual_slam.map_tracking import keyframe_decision
+            promote,decision=keyframe_decision(self,tracked)
         keyframe=None;ba={'status':'not_requested'}
         if promote:
-            for t in tracks:
+            seed_tracks=tracks
+            if self.config.balanced_seeding:
+                from visual_slam.map_tracking import balanced_tracks
+                seed_tracks=balanced_tracks(self.rig,tracks,False)
+            for t in seed_tracks:
                 if t.target_feature in tracked or t.target_feature in rejected_targets:continue
                 if self._duplicate(t.target_pixels,pixels):
                     association_counts['duplicate_seed_pixels']+=1;continue
@@ -263,6 +288,7 @@ class LocalMap:
             new_landmarks=len(self.landmarks)-landmarks_before,seed_rejections=self._seed_rejections.copy())
         return dict(status='mapped' if len(self.previous_tracks)>=self.config.min_shared else 'insufficient_map_support',keyframe_id=keyframe,tracked_landmarks=len(self.previous_tracks),ambiguous_associations=ambiguous,
             association_counts=association_counts,
+            map_tracking=tracking,keyframe_decision=decision,
             active_keyframes=len(self.window),active_landmarks=sum(l.state=='active' for l in self.landmarks.values()),
             prediction_residual_median_px=float(np.median(prediction_errors)) if prediction_errors else None,
             ba=ba,pose=self.current_pose.copy())

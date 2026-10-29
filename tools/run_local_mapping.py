@@ -44,7 +44,8 @@ def windows_memory_info():
 def main():
     p=argparse.ArgumentParser()
     for k in ('dataset','plan','output'):p.add_argument('--'+k,required=True)
-    p.add_argument('--mode',choices=('vo','mapping'),default='vo')
+    p.add_argument('--mode',choices=('vo','mapping','map_tracking'),default='vo')
+    p.add_argument('--mapping-policy',choices=('phase4b','tracking','quality','balanced','keyframes'),default='phase4b',help='Opt-in map_tracking mode ablation; ignored by VO and Phase 4A mapping modes')
     args=p.parse_args();out=Path(args.output);out.mkdir(parents=True,exist_ok=False)
     import scipy,importlib.metadata
     try:
@@ -54,11 +55,13 @@ def main():
     root=Path(__file__).resolve().parents[1]
     try:gtsam_version=importlib.metadata.version('gtsam')
     except importlib.metadata.PackageNotFoundError:gtsam_version=None
-    if args.mode=='mapping' and gtsam_version is None:
+    if args.mode!='vo' and gtsam_version is None:
         raise RuntimeError('Mapping/BA mode requires the verified GTSAM environment; pure VO does not')
+    enabled=args.mode=='map_tracking';policy=args.mapping_policy
+    config=MapConfig(map_tracking=enabled and policy in ('tracking','phase4b'),balanced_seeding=enabled and policy in ('balanced','quality','phase4b'),geometric_keyframes=enabled and policy in ('keyframes','quality','phase4b'))
     manifest=dict(arguments=vars(args),python=platform.python_version(),numpy=np.__version__,opencv=cv2.__version__,
         scipy=scipy.__version__,gtsam=gtsam_version,seed=42,opencv_threads=1,
-        triangulation='manual',global_optimization=False,loop_closure=False,map_config=asdict(MapConfig()),
+        triangulation='manual',global_optimization=False,loop_closure=False,map_config=asdict(config),
         source_sha256={str(f.relative_to(root)):hashlib.sha256(f.read_bytes()).hexdigest() for f in (root/'visual_slam').glob('*.py')},
         runner_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
     (out/'provenance.json').write_text(json.dumps(manifest,indent=2))
@@ -80,7 +83,7 @@ def main():
             else:cache.move_to_end(key)
             return cache[key]
         vo.extract_features=cached
-        pipeline=StereoMappingPipeline(vo,backend=LocalBundleAdjuster()) if args.mode=='mapping' else None
+        pipeline=StereoMappingPipeline(vo,config=config,backend=LocalBundleAdjuster()) if args.mode!='vo' else None
         shadow=None;shadow_maps=[];records=[];rss=[]
         for i in range(plan['start'],plan['start']+plan['count']):
             paths=[files[i],dataset/'image1/color'/files[i].name,files[i+1],dataset/'image1/color'/files[i+1].name]
