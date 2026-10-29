@@ -51,6 +51,18 @@ class LocalBundleAdjuster:
                     reached|=new;visible|={o.landmark_id for o in obs if o.keyframe_id in new}
                 return reached==set(keys)
             if not connected(observations):return dict(status='insufficient_shared_support',committed=False)
+            validation=[]
+            guarded=getattr(m.config,'information_guard',False)
+            if guarded:
+                # Reserve current measurements of OLD landmarks before fitting.
+                # A full training fit followed by evaluation on these same pixels
+                # would not be an independent observation check.
+                latest=keys[-1];old_ids={o.landmark_id for o in observations if o.keyframe_id!=latest}
+                shared=sorted([o for o in observations if o.keyframe_id==latest and o.landmark_id in old_ids],key=lambda o:o.landmark_id)
+                validation=shared[::5];validation_ids={id(o) for o in validation}
+                observations=[o for o in observations if id(o) not in validation_ids]
+                if len(validation)<2 or not connected(observations):
+                    return dict(status='insufficient_validation_support',committed=False,withheld_observations=len(validation))
             calibration=lambda K:gtsam.Cal3_S2(float(K[0,0]),float(K[1,1]),float(K[0,1]),float(K[0,2]),float(K[1,2]))
             calibrations=[calibration(m.rig.left_K),calibration(m.rig.right_K)]
             extrinsics=[gtsam.Pose3(),gtsam.Pose3(m.rig.T_left_right)]
@@ -93,6 +105,16 @@ class LocalBundleAdjuster:
                 observations=[o for o in observations if id(o) not in bad_ids]
                 if not connected(observations):raise ValueError('Outlier removal disconnected graph')
             before_errors=[np.linalg.norm(m.rig.project(m.keyframes[o.keyframe_id].pose,m.landmarks[o.landmark_id].position)-o.pixels,axis=1) for o in observations]
+            if guarded:
+                from visual_slam.ba_information import reduced_pose_information
+                information=reduced_pose_information(m.rig,poses,points,observations,anchor,self.sigma_px)
+                result['information']=information;result['withheld_observations']=len(validation)
+                if not information['observable'] or information['max_pixel_equivalent_std']>m.config.pixel_gate:
+                    result.update(status='insufficient_pose_information',seconds=time.perf_counter()-start);return result
+                validation_errors=np.array([np.linalg.norm(m.rig.project(poses[o.keyframe_id],points[o.landmark_id])-o.pixels,axis=1) for o in validation])
+                result.update(validation_median_px=float(np.median(validation_errors)),validation_p90_px=float(np.quantile(validation_errors,.9)))
+                if np.median(validation_errors)>m.config.pixel_gate or np.quantile(validation_errors,.9)>2*m.config.pixel_gate:
+                    result.update(status='validation_rejected',seconds=time.perf_counter()-start);return result
             # Synchronize the tracking pose too. During consume(), a new pending
             # keyframe is not in frames yet; direct BA calls instead use the
             # recorded relative pose of the latest (possibly non-key) frame.
@@ -109,7 +131,9 @@ class LocalBundleAdjuster:
             m.current_pose=current_pose.copy()
             for o in excluded:o.active=False
             for lm in m.landmarks.values():
-                if not any(k in m.window and o.active for k,o in lm.observations.items()):lm.state='retired'
+                if not any(k in m.window and o.active for k,o in lm.observations.items()):
+                    lm.state='retired'
+                    if getattr(m.config,'stable_lifecycle',False):lm.tracking_state='archived'
             result.update(status='success',committed=True,objective_before=float(before),objective_after=float(after),
                 rms_before_px=float(np.sqrt(np.mean(np.square(before_errors)))),
                 rms_after_px=float(np.sqrt(np.mean(np.square(errors)))),iterations=iterations,

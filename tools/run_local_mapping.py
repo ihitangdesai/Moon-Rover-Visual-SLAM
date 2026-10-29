@@ -45,7 +45,7 @@ def main():
     p=argparse.ArgumentParser()
     for k in ('dataset','plan','output'):p.add_argument('--'+k,required=True)
     p.add_argument('--mode',choices=('vo','mapping','map_tracking'),default='vo')
-    p.add_argument('--mapping-policy',choices=('phase4b','tracking','quality','balanced','keyframes'),default='phase4b',help='Opt-in map_tracking mode ablation; ignored by VO and Phase 4A mapping modes')
+    p.add_argument('--mapping-policy',choices=('phase4b','tracking','quality','balanced','keyframes','phase4c'),default='phase4b',help='Opt-in map_tracking mode ablation; ignored by VO and Phase 4A mapping modes')
     args=p.parse_args();out=Path(args.output);out.mkdir(parents=True,exist_ok=False)
     import scipy,importlib.metadata
     try:
@@ -58,7 +58,7 @@ def main():
     if args.mode!='vo' and gtsam_version is None:
         raise RuntimeError('Mapping/BA mode requires the verified GTSAM environment; pure VO does not')
     enabled=args.mode=='map_tracking';policy=args.mapping_policy
-    config=MapConfig(map_tracking=enabled and policy in ('tracking','phase4b'),balanced_seeding=enabled and policy in ('balanced','quality','phase4b'),geometric_keyframes=enabled and policy in ('keyframes','quality','phase4b'))
+    config=MapConfig(map_tracking=enabled and policy in ('tracking','phase4b','phase4c'),balanced_seeding=enabled and policy in ('balanced','quality','phase4b','phase4c'),geometric_keyframes=enabled and policy in ('keyframes','quality','phase4b','phase4c'),stable_lifecycle=enabled and policy=='phase4c',information_guard=enabled and policy=='phase4c')
     manifest=dict(arguments=vars(args),python=platform.python_version(),numpy=np.__version__,opencv=cv2.__version__,
         scipy=scipy.__version__,gtsam=gtsam_version,seed=42,opencv_threads=1,
         triangulation='manual',global_optimization=False,loop_closure=False,map_config=asdict(config),

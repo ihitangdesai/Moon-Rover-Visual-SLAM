@@ -60,6 +60,10 @@ class Landmark:
     observations: dict = field(default_factory=dict)  # keyframe ID -> stereo observation
     state: str = 'active'
     tracked_frames: int = 1
+    tracking_state: str = 'eligible'  # separate from graph active/retired
+    last_seen_image_id: object = None
+    missed_frames: int = 0
+    visibility: str = 'observed'
 
 
 @dataclass
@@ -88,6 +92,8 @@ class MapConfig:
     map_tracking: bool = False
     balanced_seeding: bool = False
     geometric_keyframes: bool = False
+    stable_lifecycle: bool = False
+    information_guard: bool = False
 
 
 def export_stereo_tracks(core, source_points, target_points, info, inliers,
@@ -157,7 +163,7 @@ class LocalMap:
         if not np.isfinite(point).all() or point[2]<=0:return self._reject_seed('invalid_depth')
         world=(pose@np.r_[point,1.])[:3]
         if not self._consistent(pose,world,pixels):return self._reject_seed('stereo_reprojection')
-        if sum(l.state=='active' for l in self.landmarks.values())>=self.config.max_landmarks:return self._reject_seed('capacity')
+        if sum(l.state=='active' and (not self.config.stable_lifecycle or l.tracking_state=='eligible') for l in self.landmarks.values())>=self.config.max_landmarks:return self._reject_seed('capacity')
         # Suppress duplicates of active but temporarily untracked landmarks.
         # Do not merge identities or claim relocalization from this check.
         for lm in self.landmarks.values():
@@ -166,8 +172,20 @@ class LocalMap:
                 if np.all(np.linalg.norm(self.rig.project(pose,lm.position)-pixels,axis=1)<self.config.duplicate_pixels):return self._reject_seed('duplicate_landmark')
             except ValueError:continue
         i=self._next_landmark;self._next_landmark+=1
-        self.landmarks[i]=Landmark(i,world)
+        self.landmarks[i]=Landmark(i,world,last_seen_image_id=getattr(self,'_pending_image_id',None))
         return i
+
+    def _refresh_tracking_eligibility(self,tracked,image_id):
+        """Unobserved graph points keep identity/history, but release seed slots."""
+        observed={lm for lm,uv in tracked.values()}
+        for lm in self.landmarks.values():
+            if lm.state!='active':lm.tracking_state='archived';continue
+            if lm.id in observed:
+                lm.tracking_state='eligible';lm.last_seen_image_id=image_id;lm.missed_frames=0;lm.visibility='observed'
+            else:
+                lm.tracking_state='dormant';lm.missed_frames+=1
+                try:self.rig.project(self.current_pose,lm.position);lm.visibility='positive_depth_unobserved'
+                except ValueError:lm.visibility='invalid_projection'
 
     def _duplicate(self, pixels, accepted):
         if not accepted:return False
@@ -184,7 +202,9 @@ class LocalMap:
         while len(self.window)>self.config.window_size:
             self.keyframes[self.window.popleft()].active=False
         for lm in self.landmarks.values():
-            if not any(k in self.window and o.active for k,o in lm.observations.items()):lm.state='retired'
+            if not any(k in self.window and o.active for k,o in lm.observations.items()):
+                lm.state='retired'
+                if self.config.stable_lifecycle:lm.tracking_state='archived'
         self.frames_since_keyframe=0
         return k
 
@@ -203,6 +223,7 @@ class LocalMap:
         association_counts.update(duplicate_source_pixels=0,duplicate_target_pixels=0,
             duplicate_landmark_identity=0,geometry_rejected=0,duplicate_seed_pixels=0)
         if not self.window:
+            self._pending_image_id=source_id
             accepted={};pixels=[]
             seed_tracks=tracks
             if self.config.balanced_seeding:
@@ -218,6 +239,7 @@ class LocalMap:
             self.frames.append(dict(image_id=source_id,timestamp_ns=source_time,anchor=anchor,relative=np.eye(4)))
             self.previous_tracks=accepted
         predicted=self.current_pose@increment
+        self._pending_image_id=target_id
         tracking={'status':'disabled','accepted':False}
         if self.config.map_tracking:
             from visual_slam.map_tracking import estimate_map_pose
@@ -251,6 +273,7 @@ class LocalMap:
                     rejected_targets.add(t.target_feature);continue
                 tracked[t.target_feature]=(lm,t.target_pixels.copy());used.add(lm);pixels.append(t.target_pixels)
                 self.landmarks[lm].tracked_frames+=1
+        if self.config.stable_lifecycle:self._refresh_tracking_eligibility(tracked,target_id)
         last=self.keyframes[self.window[-1]]
         common=[np.linalg.norm(uv[0]-last.observations[lm].pixels[0]) for lm,uv in tracked.values() if lm in last.observations]
         angle=np.degrees(Rotation.from_matrix(last.pose[:3,:3].T@self.current_pose[:3,:3]).magnitude())
@@ -283,12 +306,19 @@ class LocalMap:
             relative=np.linalg.inv(self.keyframes[anchor].pose)@self.current_pose))
         self.previous_tracks={i:(lm,uv) for i,(lm,uv) in tracked.items() if self.landmarks[lm].state=='active' and
             (keyframe is None or self.keyframes[keyframe].observations[lm].active)}
+        if self.config.stable_lifecycle:
+            accepted_ids={lm for lm,uv in self.previous_tracks.values()}
+            for lm in self.landmarks.values():
+                if lm.tracking_state=='eligible' and lm.id not in accepted_ids:
+                    lm.tracking_state='dormant' if lm.state=='active' else 'archived'
+                    lm.visibility='rejected_observation';lm.missed_frames=max(1,lm.missed_frames)
         self.last_image_id=target_id
         association_counts.update(ambiguous=ambiguous,rejected_target_features=len(rejected_targets),
             new_landmarks=len(self.landmarks)-landmarks_before,seed_rejections=self._seed_rejections.copy())
         return dict(status='mapped' if len(self.previous_tracks)>=self.config.min_shared else 'insufficient_map_support',keyframe_id=keyframe,tracked_landmarks=len(self.previous_tracks),ambiguous_associations=ambiguous,
             association_counts=association_counts,
             map_tracking=tracking,keyframe_decision=decision,
+            lifecycle_counts={s:sum(l.tracking_state==s for l in self.landmarks.values()) for s in ('eligible','dormant','archived')} if self.config.stable_lifecycle else None,
             active_keyframes=len(self.window),active_landmarks=sum(l.state=='active' for l in self.landmarks.values()),
             prediction_residual_median_px=float(np.median(prediction_errors)) if prediction_errors else None,
             ba=ba,pose=self.current_pose.copy())
