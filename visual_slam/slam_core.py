@@ -24,7 +24,8 @@ class ImprovedVisualSLAM:
 
     def __init__(self, left_cahv: Dict, right_cahv: Dict, show_lines: bool = False,
                  output_dir=None, initial_pose: np.ndarray = None,
-                 triangulation_backend="manual", T_body_left=None, extrinsic_provenance=None):
+                 triangulation_backend="manual", T_body_left=None, extrinsic_provenance=None,
+                 export_mapping_data=False):
         """Initialize improved Visual SLAM system."""
 
         self.left_camera = CAHVCamera(
@@ -57,6 +58,7 @@ class ImprovedVisualSLAM:
         self.T_output_F = (np.eye(4) if T_body_left is None else self.T_body_left) @ np.linalg.inv(self.T_F_left)
         self.pose_frame = 'left_optical_camera' if T_body_left is None else 'body'
         self.extrinsic_provenance = extrinsic_provenance
+        self.export_mapping_data = export_mapping_data
         self.current_pose = np.eye(4) if initial_pose is None else rigid_transform(initial_pose)
         self.trajectory = [self.current_pose.copy()]
         self.frame_results = []
@@ -602,6 +604,19 @@ class ImprovedVisualSLAM:
                         'rotation_angle_deg': rotation_angle
                     }
                 }
+
+                if getattr(self, 'export_mapping_data', False):
+                    try:
+                        from visual_slam.local_mapping import export_stereo_tracks
+                        results['mapping_tracks'] = export_stereo_tracks(self,
+                            corresponding_3d_t, corresponding_3d_t1, correspondence_info,
+                            pose_summary.get('inlier_indices', []), valid_matches_t, valid_matches_t1,
+                            left_kp_t, right_kp_t, left_kp_t1, right_kp_t1)
+                    except Exception as exc:
+                        # Optional observation transport cannot turn a valid VO
+                        # estimate into a tracking failure. Mapping sees no data.
+                        results['mapping_tracks'] = []
+                        results['mapping_error'] = f'{type(exc).__name__}: {exc}'
 
                 print(f"Pose estimation successful using {chosen_method}!")
                 print(f"   Translation magnitude: {translation_norm:.3f} m")
