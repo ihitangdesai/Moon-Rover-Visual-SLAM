@@ -1,4 +1,4 @@
-"""Only sequence 00, published indices 0..20. No reference pose access."""
+"""Default 00:0–20 or explicit --seq04 04:0–270. No reference pose access."""
 import json
 from pathlib import Path
 import platform
@@ -10,20 +10,38 @@ import cv2
 import numpy as np
 
 from tools.kitti_dataset import KittiDataset,sha
-from tools.run_spice_smoke import (save,stereo_diagnostics,process_memory,
-                                   windows_memory_info,budget_reason)
+from tools.run_spice_smoke import (save as write_json,stereo_diagnostics,process_memory,
+                                   windows_memory_info)
 from visual_slam.slam_core import ImprovedVisualSLAM
 
 
-def worker(root,out):
+def save(path, data):
+    tmp = path.with_suffix('.partial')
+    write_json(tmp, data)
+    tmp.replace(path)
+
+
+def budget_reason(elapsed, peak, size, extended):
+    if elapsed >= (3600 if extended else 600):
+        return 'wall time limit'
+    if peak >= 2*1024**3:
+        return 'combined working set limit'
+    if size >= 1024**3:
+        return 'artifact limit'
+
+
+def worker(root,out,extended=False):
     if cv2.__version__!='4.12.0' or Path(sys.prefix).name!='moon_slam':
         raise RuntimeError('Expected moon_slam OpenCV 4.12.0')
     cv2.setNumThreads(1)
     np.random.seed(42)
     cv2.setRNGSeed(42)
-    data = KittiDataset(root)
+    if extended and platform.python_version() != '3.10.18':
+        raise RuntimeError('Unexpected Python version')
+    data = KittiDataset(root,'04' if extended else '00')
+    indices = range(271 if extended else 21)
     images = [dict(id=i,timestamp_ns=data.times[i],path=str(p),sha256=sha(p))
-              for i in range(21) for p in (data.frame(i).left,data.frame(i).right)]
+              for i in indices for p in (data.frame(i).left,data.frame(i).right)]
     source = Path(__file__).resolve().parents[1]
     paths = list((source/'visual_slam').rglob('*.py'))+[source/'tools'/name for name in
             ['kitti_dataset.py','run_kitti_smoke.py','run_spice_smoke.py','run_local_mapping.py']]
@@ -59,14 +77,24 @@ def worker(root,out):
         item['depth_p10_med_p90_m'] = np.percentile(depth,[10,50,90]).tolist() if len(depth) else None
         return item
 
-    watch(vo,'extract_features','feature_counts',lambda a,r:len(r[0]),True)
+    def features(args,result):
+        if extended:
+            h,w = args[0].shape[:2]
+            xy = np.array([k.pt for k in result[0]]).reshape(-1,2)
+            grid = np.histogram2d(xy[:,1],xy[:,0],bins=(3,4),range=((0,h),(0,w)))[0]
+            state.setdefault('feature_grid',[]).append(grid.astype(int).tolist())
+        return len(result[0])
+
+    watch(vo,'extract_features','feature_counts',features,True)
     watch(vo,'match_stereo_features','stereo_matches',lambda a,r:len(r),True)
     watch(vo,'triangulate_stereo_points','stereo_geometry',stereo,True)
     watch(vo.temporal_matcher,'match_temporal_features_smart','temporal_matches',lambda a,r:len(r))
     watch(vo.correspondence_finder,'find_3d_correspondences','correspondence_count',lambda a,r:len(r[0]))
     records = []
-    for a,b,images in data.pairs(range(21)):
+    for a,b,images in data.pairs(indices):
         state.clear()
+        if extended:
+            state['left_mad'] = float(np.abs(images[0].astype(float)-images[2]).mean())
         start = time.perf_counter()
         res = vo.process_frame_pair(*images,frame_info=dict(frame_t_number=a.image_id,
             frame_t1_number=b.image_id,frame_t_timestamp_ns=a.timestamp_ns,frame_t1_timestamp_ns=b.timestamp_ns))
@@ -83,26 +111,33 @@ def worker(root,out):
         save(out/f'pair_{a.image_id:02d}.json',row)
         save(out/'pose_records.json',vo.pose_records)
         print('ATTEMPT',a.image_id,b.image_id,row['status'],flush=True)
-        if not row['success']:
+        if not row['success'] and not extended:
             save(out/'partial.json',records)
             raise RuntimeError('Stopped on unsuccessful smoke pair')
     save(out/'results.json',records)
 
 
-def supervise(root,out):
-    checked = json.loads((root/'preflight.json').read_text())['00']
-    if len(checked['images'])!=42 or any(sha(Path(i['path']))!=i['sha256'] for i in checked['images']):
-        raise RuntimeError('Smoke images no longer match preflight')
+def supervise(root,out,extended=False):
+    if extended:
+        from tools.kitti04_check import verify
+        checked = verify(root)
+    else:
+        checked = json.loads((root/'preflight.json').read_text())['00']
+        if len(checked['images'])!=42 or any(sha(Path(i['path']))!=i['sha256'] for i in checked['images']):
+            raise RuntimeError('Smoke images no longer match preflight')
     if subprocess.call(['git','-c',f'safe.directory={Path.cwd().as_posix()}',
                         'diff','--quiet','ecdc6f3','--','visual_slam']):
         raise RuntimeError('Production changes detected')
     out.mkdir(parents=True,exist_ok=False)
+    if extended:
+        save(out/'input_audit.json',checked)
     start = time.perf_counter()
     peak = size = 0
     reason = None
     with (out/'execution.log').open('x') as log:
         worker_process = subprocess.Popen([sys.executable,'-u','-m','tools.run_kitti_smoke',str(root),str(out),
-                                            '--worker'],stdout=log,stderr=subprocess.STDOUT)
+                                            '--worker']+(['--seq04'] if extended else []),
+                                           stdout=log,stderr=subprocess.STDOUT)
         try:
             while worker_process.poll() is None:
                 time.sleep(.25)
@@ -115,8 +150,9 @@ def supervise(root,out):
                         break
                     raise
                 peak = max(peak,observed+windows_memory_info()[0])
-                size = sum(p.stat().st_size for p in out.rglob('*') if p.is_file())
-                reason = budget_reason(time.perf_counter()-start,peak,size)
+                size = sum(p.stat().st_size for p in out.rglob('*')
+                           if p.suffix!='.partial' and p.is_file())
+                reason = budget_reason(time.perf_counter()-start,peak,size,extended)
                 if reason:
                     break
         finally:
@@ -126,19 +162,19 @@ def supervise(root,out):
             code = worker_process.wait()
             elapsed = time.perf_counter()-start
             size = sum(p.stat().st_size for p in out.rglob('*') if p.is_file())
-            reason = reason or budget_reason(elapsed,peak,size)
+            reason = reason or budget_reason(elapsed,peak,size,extended)
             save(out/'resources.json',dict(elapsed_s=elapsed,combined_peak_bytes=peak,
                  artifact_bytes=size,stop_reason=reason,returncode=code))
     if code or reason:
         raise RuntimeError(reason or 'Worker failed, see execution.log')
-    print('Completed 20 pairs',elapsed,peak)
+    print('Completed',270 if extended else 20,'pairs',elapsed,peak)
 
 
 if __name__=='__main__':
     root,out = map(Path,sys.argv[1:3])
-    if sys.argv[3:]==['--worker']:
-        worker(root,out)
-    elif len(sys.argv)==3:
-        supervise(root,out)
+    if sys.argv[3:] in (['--worker'],['--worker','--seq04']):
+        worker(root,out,'--seq04' in sys.argv)
+    elif sys.argv[3:] in ([],['--seq04']):
+        supervise(root,out,'--seq04' in sys.argv)
     else:
         raise SystemExit('Expected verified root and new output directory')
