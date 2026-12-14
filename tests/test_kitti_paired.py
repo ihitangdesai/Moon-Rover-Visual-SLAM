@@ -6,9 +6,28 @@ import numpy as np
 import cv2 as cv
 from tools.kitti_paired import atomic, read_edge, digest, restore, compare, seed
 from tools.kitti04_metrics import windows, verify_windows
+from tools.kitti_paired_score import decision
 
 
 class Paired(unittest.TestCase):
+    def test_preregistered_decisions(self):
+        windows_b = {k:dict(valid=1, translation_pct=dict(mean=5.),
+                            rotation_deg_m=dict(mean=.02)) for k in (100,200,300)}
+        recovery = dict(n=10,rpe_m=dict(rmse=.045),rpe_deg=dict(rmse=.075))
+        b = dict(accepted=270,windows=windows_b,connected=True,segments=[dict(endpoint_error_m=19)])
+        s = dict(A=dict(accepted=260,windows={100:dict(valid=0)}),B=b,
+                 groups=dict(recovered=recovery),distance_m=390,losses=10,
+                 catastrophic=[],concern=[],unstable=[],regressions=[])
+        self.assertEqual(decision(s),'A')
+        for field in ('concern','unstable'):
+            self.assertEqual(decision(dict(s,**{field:[0]})),'B')
+        for field in ('regressions','catastrophic'):
+            self.assertEqual(decision(dict(s,**{field:[0]})),'C')
+        b['connected'] = False
+        self.assertEqual(decision(s),'B')
+        windows_b[100]['valid'] = 0
+        self.assertEqual(decision(s),'C')
+
     def test_atomic_identity(self):
         with tempfile.TemporaryDirectory() as folder:
             p = Path(folder)/'p.npz'
