@@ -8,7 +8,6 @@ from typing import List, Dict, Optional
 
 from visual_slam.slam_core import ImprovedVisualSLAM
 from visual_slam.stereo_matching import StereoImageLoader
-from visual_slam.place_recognition import DescriptorBasedPlaceRecognition
 from visual_slam.loop_closure import SpatialTemporalLoopClosureDetector, LoopClosureManager
 from visual_slam.pose_graph.custom_optimizer import LeastSquaresPoseGraphOptimizer
 from visual_slam.pose_graph.gtsam_optimizer import GTSAMPoseGraphOptimizer
@@ -47,6 +46,8 @@ class EnhancedVisualSLAMWithLoopClosure:
 
         # Loop closure components
         if enable_loop_closure:
+            from visual_slam.place_recognition import DescriptorBasedPlaceRecognition
+
             place_recognition = DescriptorBasedPlaceRecognition(
                 similarity_threshold=0.4,  # LOWERED for debugging
                 min_matches=8,  # LOWERED for debugging

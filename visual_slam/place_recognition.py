@@ -7,10 +7,6 @@ import cv2 as cv
 import time
 from typing import Tuple, List, Dict, Optional
 
-from sklearn.cluster import DBSCAN
-from sklearn.metrics.pairwise import cosine_similarity
-from sklearn.neighbors import NearestNeighbors
-
 from visual_slam.data_structures import PlaceDescriptor
 
 
@@ -26,6 +22,17 @@ class DescriptorBasedPlaceRecognition:
                  use_clustering: bool = True,
                  max_places_in_memory: int = 1000,
                  debug: bool = True):
+        try:
+            from sklearn.cluster import DBSCAN
+            from sklearn.metrics.pairwise import cosine_similarity
+            from sklearn.neighbors import NearestNeighbors
+        except ModuleNotFoundError as exc:
+            raise ModuleNotFoundError(
+                f"Loop closure requires scikit-learn and its dependencies (missing {exc.name})"
+            ) from exc
+        self._dbscan = DBSCAN
+        self._cosine = cosine_similarity
+        self._neighbors = NearestNeighbors
         self.similarity_threshold = similarity_threshold
         self.min_matches = min_matches
         self.use_clustering = use_clustering
@@ -201,7 +208,7 @@ class DescriptorBasedPlaceRecognition:
             try:
                 mean1 = np.mean(desc1, axis=0).reshape(1, -1)
                 mean2 = np.mean(desc2, axis=0).reshape(1, -1)
-                cosine_sim = cosine_similarity(mean1, mean2)[0, 0]
+                cosine_sim = self._cosine(mean1, mean2)[0, 0]
                 similarity = max(0.0, cosine_sim)
 
                 if self.debug:
@@ -234,7 +241,7 @@ class DescriptorBasedPlaceRecognition:
             self.place_descriptors_matrix = np.array(descriptors_list)
             self.place_ids_list = place_ids_list
 
-            self.nn_model = NearestNeighbors(
+            self.nn_model = self._neighbors(
                 n_neighbors=min(10, len(descriptors_list)),
                 algorithm='auto',
                 metric='cosine'
@@ -253,7 +260,7 @@ class DescriptorBasedPlaceRecognition:
             if self.place_descriptors_matrix is None or len(self.place_descriptors_matrix) < 3:
                 return
 
-            clusterer = DBSCAN(eps=0.3, min_samples=2, metric='cosine')
+            clusterer = self._dbscan(eps=0.3, min_samples=2, metric='cosine')
             cluster_labels = clusterer.fit_predict(self.place_descriptors_matrix)
 
             for i, place_id in enumerate(self.place_ids_list):

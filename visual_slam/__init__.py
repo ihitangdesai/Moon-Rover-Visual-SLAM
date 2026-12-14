@@ -44,7 +44,13 @@ from visual_slam.data_structures import (
     CAHVCamera,
 )
 from visual_slam.config import DatasetAdaptiveParameters
-from visual_slam.place_recognition import DescriptorBasedPlaceRecognition
+def __getattr__(name):
+    if name == "DescriptorBasedPlaceRecognition":
+        from visual_slam.place_recognition import DescriptorBasedPlaceRecognition
+        return DescriptorBasedPlaceRecognition
+    raise AttributeError(name)
+
+
 from visual_slam.loop_closure import (
     SpatialTemporalLoopClosureDetector,
     LoopClosureManager,
