@@ -1,0 +1,14 @@
+# KITTI 04 Phase 7 locked protocol
+
+Base d49258c. Development evidence only. Replay all 270 Phase 5 B PnP calls without extracting images or recomputing gates. Native uses ordered rigid indices, recovery all pre-gate rows. Verify archive hashes, rectified optical left origin, positive axial Z in mm, input IDs and row order. A unchanged. B copies A, replacing only X,Y with measured left backprojection at identical Z. No other variant. Use production PnP (1000, 8 px, .99, minimum four and half support), manual camera contract, seed 42 independently before each fit, OpenCV 4.12 one thread. Require A exact increments, final inlier indices, archived RANSAC counts and accumulated matrices before B. Archive masks, poses, warnings and hashes before reference scoring. Solver repeat check with same input and seed. No reference-dependent decisions.
+
+Auxiliary prediction fits use the established kitti_rigid_fit.split on the fixed input to PnP. Hold target cells (col+2 row) mod 4 = 0 in the 6×4 grid. Remove a 4 px buffer and shared feature IDs or pixels within 2 px in any of four views from training. Fit train only, evaluate all common front-facing held rows. No withheld row enters either PnP fit. This tests conditional prediction given the original upstream selection. Report own-geometry errors and each pose on both fixed geometries. Pool held rows for median, p90, RMS, report coverage and edge summaries. No clipping.
+
+Initial pose only. Right multiply next-to-current increments. Never bridge failed edges. Use Phase 5 verified windows and error conventions. Compare signed steps transported to initial camera basis using Phase 6 formulas, projected on original A endpoint error axis for both. Compare actual signed change with negative Phase 6 off-ray linear contribution. Report route and 90-edge thirds. No cherry-picking.
+
+GO requires all of the following:
+- B 270/270, valid geometry, exact repeats, no catastrophic full fit (>0.25 m or >0.5° RPE).
+- Endpoint angle reduction >=20%, each mean 100/200/300 m degrees per metre decreases and reaches <=0.020. Transported sum vector norm and absolute projection sum (absolute value after signed summation) each fall >=20%. Absolute mean signed projection decreases in each third and each route.
+- Translation RPE RMSE, ATE, endpoint position error, each mean and median translation window score and one-step rotation RMSE each <=105% of A.
+- No lost successful prediction fits, no more than 0.1 percentage point loss in positive held coverage, and pooled median, p90 and RMSE each <=105% of A both for own geometry and comparing the poses on each fixed representation.
+C if catastrophic, failed A replay, incomplete B, or no meaningful angular gain (endpoint <20% reduction AND fewer than two improved mean rotation lengths). Otherwise mixed B if any GO criterion fails. No promotion or further tuning. Sequence 10 untouched.
