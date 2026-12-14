@@ -30,7 +30,65 @@ def budget_reason(elapsed, peak, size, extended):
         return 'artifact limit'
 
 
-def worker(root,out,extended=False):
+def restore04(vo, data, out):
+    """Recover the interrupted v1 prefix. Never write to the original record files."""
+    old = out.parent
+    read = lambda p: json.loads(p.read_text())
+    prior, now = [read(path/'provenance.json') for path in (old,out)]
+    for k in prior.keys()-{'commit','source_hashes'}:
+        if prior[k]!=now[k]:
+            raise ValueError('Run identity changed: '+k)
+    for k,v in prior['source_hashes'].items():
+        if not k.endswith('run_kitti_smoke.py') and now['source_hashes'][k]!=v:
+            raise ValueError(k)
+    if read(old/'effective_parameters.json')!=read(out/'effective_parameters.json'):
+        raise ValueError('Parameters changed')
+    paths = [old/f'pair_{i:02d}.json' for i in range(57)]
+    if set(paths)!=set(old.glob('pair_*.json')) or list(old.glob('*.partial')):
+        raise ValueError('Expected exactly the original 57 committed attempts')
+    records = list(map(read,paths))
+    saved = read(old/'pose_records.json')
+    successes = [r for r in records if r['success']]
+    if records[-1]['success'] or len(successes)!=39 or saved[-1]['frame_id']!=55:
+        raise ValueError('Unexpected loss boundary')
+    expected = []
+    for i,r in enumerate(records):
+        if (r['source_id'],r['target_id'],r['source_timestamp_ns'],r['target_timestamp_ns']) != (
+                i,i+1,data.times[i],data.times[i+1]):
+            raise ValueError('Prefix timestamp or ID mismatch')
+        if not r['success']:
+            if r['correspondence_count']!=0 or r['transformation_matrix'] is not None:
+                raise ValueError('Unexpected rejection')
+            continue
+        if not i or not records[i-1]['success']:
+            pose = np.eye(4)
+            expected.append((i,r['segment_id'],pose))
+        pose = pose @ r['transformation_matrix']
+        expected.append((i+1,r['segment_id'],pose))
+        # Only the final Kabsch call consumes global NumPy draws.
+        # Rigid prefilter creates its own generator on every call.
+        if r['pose_comparison']['kabsch']['summary']['status']!='success':
+            raise ValueError('Unknown RNG consumption')
+        for _ in range(vo.adaptive_params.get_param('ransac_iterations')):
+            np.random.choice(r['correspondence_count'],3,replace=False)
+    for (i,s,T),entry in zip(expected,saved,strict=True):
+        if (entry['frame_id'],entry['segment_id'],entry['timestamp_ns'])!=(i,s,data.times[i]):
+            raise ValueError('Inconsistent prefix pose log')
+        np.testing.assert_allclose(T,entry['pose'],atol=1e-9,rtol=0)
+        entry['pose'] = np.array(entry['pose'])
+    vo.pose_records = saved
+    vo.current_pose = saved[-1]['pose'].copy()
+    vo.segment_id = saved[-1]['segment_id']
+    vo._tracking_lost = True
+    vo._last_accepted_frame = saved[-1]['frame_id']
+    vo.trajectory = [r['pose'] for r in saved if r['segment_id']==0]
+    vo.frame_results = records.copy()
+    save(out/'recovery.json',dict(prefix_hashes={p.name:sha(p) for p in paths},
+         charged_seconds=420,opencv_rng='seed 42 restarted, native state unavailable',next_source=57))
+    return records
+
+
+def worker(root,out,extended=False,resume=False):
     if cv2.__version__!='4.12.0' or Path(sys.prefix).name!='moon_slam':
         raise RuntimeError('Expected moon_slam OpenCV 4.12.0')
     cv2.setNumThreads(1)
@@ -90,9 +148,13 @@ def worker(root,out,extended=False):
     watch(vo,'triangulate_stereo_points','stereo_geometry',stereo,True)
     watch(vo.temporal_matcher,'match_temporal_features_smart','temporal_matches',lambda a,r:len(r))
     watch(vo.correspondence_finder,'find_3d_correspondences','correspondence_count',lambda a,r:len(r[0]))
-    records = []
+    records = restore04(vo,data,out) if resume else []
+    if resume:
+        indices = indices[len(records):]
     for a,b,images in data.pairs(indices):
         state.clear()
+        if resume:
+            vo.correspondence_finder.last_rigid_summary = None
         if extended:
             state['left_mad'] = float(np.abs(images[0].astype(float)-images[2]).mean())
         start = time.perf_counter()
@@ -107,6 +169,9 @@ def worker(root,out,extended=False):
         if not row['success']:
             for k in ('translation','rotation','rotation_vector_deg','transformation_matrix','current_pose'):
                 row[k] = None
+        if resume:
+            summary = vo.correspondence_finder.last_rigid_summary or {}
+            row['rigid'] = {k:v for k,v in summary.items() if k!='inlier_indices'}
         records.append(row)
         save(out/f'pair_{a.image_id:02d}.json',row)
         save(out/'pose_records.json',vo.pose_records)
@@ -117,8 +182,12 @@ def worker(root,out,extended=False):
     save(out/'results.json',records)
 
 
-def supervise(root,out,extended=False):
-    if extended:
+def supervise(root,out,extended=False,resume=False):
+    if resume:
+        if out.name!='resume_057' or not extended:
+            raise ValueError('Unexpected continuation directory')
+        checked = json.loads((out.parent/'input_audit.json').read_text())
+    elif extended:
         from tools.kitti04_check import verify
         checked = verify(root)
     else:
@@ -136,7 +205,7 @@ def supervise(root,out,extended=False):
     reason = None
     with (out/'execution.log').open('x') as log:
         worker_process = subprocess.Popen([sys.executable,'-u','-m','tools.run_kitti_smoke',str(root),str(out),
-                                            '--worker']+(['--seq04'] if extended else []),
+                                            '--worker']+(['--seq04'] if extended else [])+(['--resume'] if resume else []),
                                            stdout=log,stderr=subprocess.STDOUT)
         try:
             while worker_process.poll() is None:
@@ -152,7 +221,8 @@ def supervise(root,out,extended=False):
                 peak = max(peak,observed+windows_memory_info()[0])
                 size = sum(p.stat().st_size for p in out.rglob('*')
                            if p.suffix!='.partial' and p.is_file())
-                reason = budget_reason(time.perf_counter()-start,peak,size,extended)
+                reason = budget_reason(time.perf_counter()-start+(420 if resume else 0),peak,
+                                       size+(16*1024**2 if resume else 0),extended)
                 if reason:
                     break
         finally:
@@ -162,7 +232,7 @@ def supervise(root,out,extended=False):
             code = worker_process.wait()
             elapsed = time.perf_counter()-start
             size = sum(p.stat().st_size for p in out.rglob('*') if p.is_file())
-            reason = reason or budget_reason(elapsed,peak,size,extended)
+            reason = reason or budget_reason(elapsed+(420 if resume else 0),peak,size,extended)
             save(out/'resources.json',dict(elapsed_s=elapsed,combined_peak_bytes=peak,
                  artifact_bytes=size,stop_reason=reason,returncode=code))
     if code or reason:
@@ -172,7 +242,11 @@ def supervise(root,out,extended=False):
 
 if __name__=='__main__':
     root,out = map(Path,sys.argv[1:3])
-    if sys.argv[3:] in (['--worker'],['--worker','--seq04']):
+    if sys.argv[3:]==['--worker','--seq04','--resume']:
+        worker(root,out,True,True)
+    elif sys.argv[3:]==['--seq04','--resume']:
+        supervise(root,out,True,True)
+    elif sys.argv[3:] in (['--worker'],['--worker','--seq04']):
         worker(root,out,'--seq04' in sys.argv)
     elif sys.argv[3:] in ([],['--seq04']):
         supervise(root,out,'--seq04' in sys.argv)
