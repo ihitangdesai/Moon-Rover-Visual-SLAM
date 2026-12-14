@@ -11,11 +11,18 @@ from visual_slam.config import DatasetAdaptiveParameters
 class Enhanced3DCorrespondenceFinder:
     """Enhanced 3D correspondence finder with complete 3-stage validation."""
 
-    def __init__(self, adaptive_params: DatasetAdaptiveParameters, rigid_estimator=None):
+    def __init__(self, adaptive_params: DatasetAdaptiveParameters, rigid_estimator=None,
+                 retain_rejected=False):
         self.params = adaptive_params
         self.rigid_estimator = rigid_estimator
         self.filter_model = "rigid_consensus"
+        self.retain_rejected = retain_rejected
+        self.reset_gate()
+
+    def reset_gate(self):
         self.last_rigid_summary = None
+        self.pre_gate_count = 0
+        self.rejected_population = None
 
     def find_3d_correspondences(self,
                               temporal_matches: List,
@@ -25,6 +32,7 @@ class Enhanced3DCorrespondenceFinder:
                               points_3d_t1: List[np.ndarray], stereo_matches_t1: List[Tuple[int, int]]) -> Tuple[List[np.ndarray], List[np.ndarray], List[Dict]]:
         """Enhanced 3D correspondence finding with complete 3-stage validation."""
 
+        self.reset_gate()
         print(f"   Finding 3D correspondences...")
         print(f"      Temporal matches: {len(temporal_matches)}")
         print(f"      3D points t: {len(points_3d_t)}, t+1: {len(points_3d_t1)}")
@@ -162,6 +170,7 @@ class Enhanced3DCorrespondenceFinder:
                 continue
 
         print(f"         Stage 2 (Descriptor): {len(descriptor_valid_indices)}/{len(spatial_valid_indices)} passed")
+        self.pre_gate_count = len(descriptor_valid_indices)
         if descriptor_distances:
             print(f"         Descriptor distances: min={min(descriptor_distances):.3f}, max={max(descriptor_distances):.3f}, mean={np.mean(descriptor_distances):.3f}")
             print(f"         Descriptor threshold: {descriptor_threshold:.3f}")
@@ -184,6 +193,12 @@ class Enhanced3DCorrespondenceFinder:
                     final_correspondences = [correspondences[i] for i in statistical_valid_indices]
                     final_info = [correspondence_info[i] for i in statistical_valid_indices]
                     return final_correspondences, final_info
+                # Only an explicit consensus rejection qualifies. Invalid input,
+                # degeneracy, exceptions and earlier-stage losses stay rejected.
+                if self.retain_rejected and (self.last_rigid_summary or {}).get('status') == 'rejected_estimate':
+                    self.rejected_population = (
+                        [correspondences[i][0] for i in descriptor_valid_indices],
+                        [correspondence_info[i] for i in descriptor_valid_indices])
                 return [], []
             except (ValueError, TypeError, np.linalg.LinAlgError):
                 return [], []

@@ -25,7 +25,7 @@ class ImprovedVisualSLAM:
     def __init__(self, left_cahv: Dict, right_cahv: Dict, show_lines: bool = False,
                  output_dir=None, initial_pose: np.ndarray = None,
                  triangulation_backend="manual", T_body_left=None, extrinsic_provenance=None,
-                 export_mapping_data=False):
+                 export_mapping_data=False, pnp_recovery=False):
         """Initialize improved Visual SLAM system."""
 
         self.left_camera = CAHVCamera(
@@ -40,7 +40,9 @@ class ImprovedVisualSLAM:
         self.adaptive_params = DatasetAdaptiveParameters(left_cahv, right_cahv)
 
         self.triangulator = RobustTriangulator(self.left_camera, self.right_camera, self.adaptive_params, backend=triangulation_backend)
+        self.pnp_recovery = pnp_recovery
         self.correspondence_finder = Enhanced3DCorrespondenceFinder(self.adaptive_params,
+            retain_rejected=pnp_recovery,
             rigid_estimator=lambda a, b: self.estimate_pose_change_robust(
                 a, b, rng=np.random.default_rng(42)))
         self.temporal_matcher = SmartTemporalMatcher(self.adaptive_params)
@@ -236,7 +238,7 @@ class ImprovedVisualSLAM:
         except (ValueError, TypeError, OverflowError) as exc:
             return fail('invalid_input', str(exc))
 
-    def estimate_pose_change_pnp(self, points_3d_t, correspondence_info, left_kp_t1):
+    def estimate_pose_change_pnp(self, points_3d_t, correspondence_info, left_kp_t1, *, audit=None):
         """Return ^F_previous T_F_next in metres, inverse of raw Kabsch."""
         method = 'pnp_ransac'
         fail = lambda status, reason='': self._pose_failure(status, method, reason)
@@ -259,6 +261,8 @@ class ImprovedVisualSLAM:
             ok, rv, tv, inliers = cv.solvePnPRansac(obj.reshape(-1, 1, 3),
                 image_solver.reshape(-1, 1, 2), K, self.dist_coeffs,
                 iterationsCount=1000, reprojectionError=8., confidence=.99)
+            if audit is not None:
+                audit['ransac_support'] = 0 if inliers is None else len(np.unique(inliers))
             if not ok or inliers is None or len(np.unique(inliers)) < required:
                 return fail('rejected_estimate', 'PnP has insufficient consensus')
             if rv is None or tv is None or not np.isfinite(rv).all() or not np.isfinite(tv).all():
@@ -273,6 +277,8 @@ class ImprovedVisualSLAM:
             errors = np.linalg.norm(image - projected, axis=1)
             depth = (obj @ R.T + t)[:, 2]
             mask = np.isfinite(errors) & (errors < 8.) & (depth > 0)
+            if audit is not None:
+                audit['validated_support'] = int(mask.sum())
             if int(mask.sum()) < required:
                 return fail('rejected_estimate', 'Reprojection/cheirality support insufficient')
             if not self._valid_geometry(obj[mask]):
@@ -347,6 +353,12 @@ class ImprovedVisualSLAM:
         No transform between disconnected segments is estimated or implied.
         """
         info = dict(frame_info or {})
+        finder = self.correspondence_finder
+        if isinstance(finder, Enhanced3DCorrespondenceFinder):
+            finder.reset_gate()
+        self._recovery = dict(enabled=getattr(self, 'pnp_recovery', False), attempted=False,
+                              accepted=False, ransac_support=None, validated_support=None,
+                              rejection=None)
         attempt = len(getattr(self, 'frame_results', []))
         source = info.get('frame_t_number', attempt)
         target = info.get('frame_t1_number', attempt+1)
@@ -394,10 +406,20 @@ class ImprovedVisualSLAM:
         result['frame_info'] = info
         result['source_frame_id'], result['target_frame_id'] = source, target
         result['source_timestamp_ns'], result['target_timestamp_ns'] = ts0, ts1
+        rigid = getattr(finder, 'last_rigid_summary', None) or {}
+        self._recovery.update(rigid_status=rigid.get('status', 'not_run'),
+            rigid_reason=rigid.get('reason'), pre_gate_count=getattr(finder, 'pre_gate_count', 0),
+            accepted=self._recovery['attempted'] and result['success'],
+            parameters=dict(getattr(self.adaptive_params, 'params', {})),
+            direction='T_output_prev_output_next', pose_frame=self.pose_frame)
+        if self._recovery['attempted'] and not result['success'] and not self._recovery['rejection']:
+            self._recovery['rejection'] = result.get('error', result['status'])
+        result['recovery'] = self._recovery
         # Avoid retaining full images in the persistent attempt log.
         self.frame_results.append({k: result.get(k) for k in (
             'success', 'status', 'source_frame_id', 'target_frame_id',
-            'source_timestamp_ns', 'target_timestamp_ns', 'segment_id', 'connected_to_initial')})
+            'source_timestamp_ns', 'target_timestamp_ns', 'segment_id', 'connected_to_initial',
+            'recovery', 'chosen_method', 'transformation_matrix')})
         return result
 
     def _process_frame_pair_impl(self, left_t: np.ndarray, right_t: np.ndarray,
@@ -450,6 +472,7 @@ class ImprovedVisualSLAM:
                 )
 
             print("5. 3D correspondence finding...")
+            recovery = None
             try:
                 correspondence_result = self.correspondence_finder.find_3d_correspondences(
                     temporal_matches, left_kp_t, left_desc_t, left_kp_t1, left_desc_t1,
@@ -460,18 +483,28 @@ class ImprovedVisualSLAM:
                     corresponding_3d_t, corresponding_3d_t1, correspondence_info = [], [], []
                 else:
                     corresponding_3d_t, corresponding_3d_t1, correspondence_info = correspondence_result
+                    if self._recovery['enabled'] and not len(corresponding_3d_t):
+                        recovery = self.correspondence_finder.rejected_population
 
             except Exception as e:
                 corresponding_3d_t, corresponding_3d_t1, correspondence_info = [], [], []
+
+            if recovery is not None:
+                self._recovery['attempted'] = True
+                corresponding_3d_t, correspondence_info = recovery
 
             if len(corresponding_3d_t) >= 3:
                 print("6. Pose estimation comparison...")
 
                 # Method 1: Kabsch + RANSAC
                 try:
-                    translation_kabsch, rotation_kabsch, pose_summary_kabsch = self.estimate_pose_change_robust(
-                        corresponding_3d_t, corresponding_3d_t1
-                    )
+                    if recovery is None:
+                        translation_kabsch, rotation_kabsch, pose_summary_kabsch = self.estimate_pose_change_robust(
+                            corresponding_3d_t, corresponding_3d_t1
+                        )
+                    else:
+                        translation_kabsch, rotation_kabsch, pose_summary_kabsch = self._pose_failure(
+                            'not_run', 'kabsch_ransac', 'Rigid gate rejected')
                 except Exception as e:
                     translation_kabsch, rotation_kabsch = np.zeros(3), np.eye(3)
                     pose_summary_kabsch = {'status': f'kabsch_error: {str(e)}'}
@@ -479,7 +512,8 @@ class ImprovedVisualSLAM:
                 # Method 2: PnP
                 try:
                     translation_pnp, rotation_pnp, pose_summary_pnp = self.estimate_pose_change_pnp(
-                        corresponding_3d_t, correspondence_info, left_kp_t1
+                        corresponding_3d_t, correspondence_info, left_kp_t1,
+                        **({'audit': self._recovery} if recovery is not None else {})
                     )
                 except Exception as e:
                     translation_pnp, rotation_pnp = np.zeros(3), np.eye(3)
@@ -506,6 +540,12 @@ class ImprovedVisualSLAM:
                 valid_pnp = (pose_summary_pnp.get('status') == 'success' and
                     self._valid_motion(translation_pnp, rotation_pnp))
                 if not (valid_kabsch or valid_pnp):
+                    if recovery is not None:
+                        self._recovery['rejection'] = (pose_summary_pnp.get('reason') or
+                            ('invalid transform' if pose_summary_pnp.get('status')=='success'
+                             else pose_summary_pnp.get('status')))
+                        return dict(success=False, frame_info=frame_info, status='insufficient_correspondences',
+                                    error='Insufficient 3D correspondences: 0 < 3', num_3d_correspondences=0)
                     return {'success': False, 'frame_info': frame_info,
                         'status': 'rejected_estimate', 'error': 'No valid pose estimate',
                         'pose_comparison': {'kabsch': {'summary': pose_summary_kabsch},
@@ -517,7 +557,7 @@ class ImprovedVisualSLAM:
                 if use_pnp:
                     print("   ? Using PnP result (better inlier count)")
                     translation, rotation, pose_summary = translation_pnp, rotation_pnp, pose_summary_pnp
-                    chosen_method = "PnP+RANSAC"
+                    chosen_method = "PnP+RANSAC" if recovery is None else "PnP+RANSAC (rigid rejection recovery)"
                 else:
                     print("   ? Using Kabsch result (more reliable)")
                     translation, rotation, pose_summary = translation_kabsch, rotation_kabsch, pose_summary_kabsch
@@ -605,7 +645,7 @@ class ImprovedVisualSLAM:
                     }
                 }
 
-                if getattr(self, 'export_mapping_data', False):
+                if recovery is None and getattr(self, 'export_mapping_data', False):
                     try:
                         from visual_slam.local_mapping import export_stereo_tracks
                         results['mapping_tracks'] = export_stereo_tracks(self,
