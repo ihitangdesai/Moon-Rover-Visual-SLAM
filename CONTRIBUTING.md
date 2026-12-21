@@ -1,0 +1,20 @@
+# How we work
+
+## Version control
+- One branch per piece of work. One purpose per commit, with a message that says what changed.
+- Never rewrite or delete recorded research history. Failed experiments stay in it.
+- No datasets, results, credentials or generated files in git. Results go to `E:\LuSNAR_results` with checksums.
+- `tools/check.sh` passes before work is merged or handed over.
+- `tools/backup.sh` writes a verified copy of every branch to the E: drive. It is not a substitute for a remote.
+
+## Code
+- Reuse before adding. Default behaviour does not change silently: new estimator features start switched off.
+- A bug fix comes with a test that fails without it.
+- A speed or structure change must reproduce the earlier poses exactly, or state the measured difference.
+
+## Experiments
+1. Write the question, method, data, metrics and pass mark in a `*_PLAN.md`. Commit it before running.
+2. The estimator never reads a true path. Scoring and diagnosis are separate programs.
+3. No scale fitting. Compare methods over at least five seeds, because one seed can mislead.
+4. Report every result, including failures. Pass marks do not move afterwards. Label anything added later as such.
+5. KITTI 10 is held out until the final validation. It is used once.
