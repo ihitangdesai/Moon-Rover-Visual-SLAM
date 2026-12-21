@@ -645,13 +645,22 @@ class ImprovedVisualSLAM:
                     }
                 }
 
-                if recovery is None and getattr(self, 'export_mapping_data', False):
+                if getattr(self, 'export_mapping_data', False):
                     try:
-                        from visual_slam.local_mapping import export_stereo_tracks
-                        results['mapping_tracks'] = export_stereo_tracks(self,
-                            corresponding_3d_t, corresponding_3d_t1, correspondence_info,
-                            pose_summary.get('inlier_indices', []), valid_matches_t, valid_matches_t1,
-                            left_kp_t, right_kp_t, left_kp_t1, right_kp_t1)
+                        from visual_slam.local_mapping import export_stereo_tracks, recovered_tracks
+                        stereo = (valid_matches_t, valid_matches_t1, left_kp_t, right_kp_t,
+                                  left_kp_t1, right_kp_t1)
+                        inliers = pose_summary.get('inlier_indices', [])
+                        if recovery is None:
+                            results['mapping_tracks'] = export_stereo_tracks(
+                                self, corresponding_3d_t, corresponding_3d_t1,
+                                correspondence_info, inliers, *stereo)
+                        else:
+                            results['mapping_tracks'] = recovered_tracks(
+                                self, corresponding_3d_t, correspondence_info, inliers,
+                                points_3d_t, points_3d_t1, *stereo)
+                            if not results['mapping_tracks']:
+                                results['mapping_error'] = 'No validated recovery stereo tracks'
                     except Exception as exc:
                         # Optional observation transport cannot turn a valid VO
                         # estimate into a tracking failure. Mapping sees no data.

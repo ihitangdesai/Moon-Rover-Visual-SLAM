@@ -112,6 +112,47 @@ def export_stereo_tracks(core, source_points, target_points, info, inliers,
     return tracks
 
 
+def _consistent(rig, gate, pose, point, pixels):
+    if np.asarray(pixels).shape!=(2,2) or not np.isfinite(pixels).all():return False
+    try:return bool(np.all(np.linalg.norm(rig.project(pose,point)-pixels,axis=1)<=gate))
+    except (ValueError,np.linalg.LinAlgError):return False
+
+
+def recovered_tracks(core, source, info, inliers, source_xyz, target_xyz,
+                     source_matches, target_matches, sl, sr, tl, tr):
+    """Join this call's validated PnP rows to unique stereo rows in each image."""
+    from collections import Counter
+
+    def index(matches, xyz, left, right):
+        if len(matches) != len(xyz):
+            raise ValueError("Stereo identity/point count mismatch")
+        lc = Counter(a for a, b in matches)
+        rc = Counter(b for a, b in matches)
+        return {a: p for (a, b), p in zip(matches, xyz)
+                if lc[a] == rc[b] == 1 and 0 <= a < len(left) and 0 <= b < len(right)}
+
+    old = index(source_matches, source_xyz, sl, sr)
+    new = index(target_matches, target_xyz, tl, tr)
+    rows = [(i, info[i]['left_idx_t'], info[i]['left_idx_t1'])
+            for i in inliers if 0 <= i < len(info)]
+    ac = Counter(a for i, a, b in rows)
+    bc = Counter(b for i, a, b in rows)
+    selected = [i for i, a, b in rows
+                if ac[a] == bc[b] == 1 and a in old and b in new
+                and np.array_equal(source[i], old[a])
+                and np.array_equal(sl[a].pt, info[i]['kp_t_pt'])
+                and np.array_equal(tl[b].pt, info[i]['kp_t1_pt'])]
+    target = {i: new[info[i]['left_idx_t1']] for i in selected}
+    tracks = export_stereo_tracks(core, source, target, info, selected,
+                                  source_matches, target_matches, sl, sr, tl, tr)
+    # Use the map's existing two-eye gate in each observation's own optical frame.
+    rig = StereoRig.from_cahv(core.left_camera, core.right_camera)
+    gate = getattr(core, "mapping_config", MapConfig()).pixel_gate
+    return [t for t in tracks
+            if _consistent(rig, gate, np.eye(4), t.source_point, t.source_pixels)
+            and _consistent(rig, gate, np.eye(4), t.target_point, t.target_pixels)]
+
+
 class LocalMap:
     def __init__(self, rig, segment_id, config=None):
         self.rig=rig;self.segment_id=segment_id;self.config=config or MapConfig()
@@ -155,9 +196,7 @@ class LocalMap:
         return None
 
     def _consistent(self, pose, point, pixels):
-        if np.asarray(pixels).shape!=(2,2) or not np.isfinite(pixels).all():return False
-        try:return bool(np.all(np.linalg.norm(self.rig.project(pose,point)-pixels,axis=1)<=self.config.pixel_gate))
-        except (ValueError,np.linalg.LinAlgError):return False
+        return _consistent(self.rig, self.config.pixel_gate, pose, point, pixels)
 
     def _seed(self, point, pixels, pose):
         if not np.isfinite(point).all() or point[2]<=0:return self._reject_seed('invalid_depth')
@@ -235,6 +274,13 @@ class LocalMap:
                 lm=self._seed(t.source_point,t.source_pixels,self.current_pose)
                 if lm is not None:
                     accepted[t.source_feature]=(lm,t.source_pixels.copy());pixels.append(t.source_pixels)
+            if not accepted:
+                self.current_pose = self.current_pose @ increment
+                self.last_image_id = target_id
+                return dict(status='insufficient_map_support', keyframe_id=None,
+                            tracked_landmarks=0, active_keyframes=0, active_landmarks=0,
+                            pose=self.current_pose.copy(), association_counts=association_counts,
+                            ba=dict(status='not_requested'))
             anchor=self._add_keyframe(source_id,source_time,accepted)
             self.frames.append(dict(image_id=source_id,timestamp_ns=source_time,anchor=anchor,relative=np.eye(4)))
             self.previous_tracks=accepted
@@ -285,7 +331,7 @@ class LocalMap:
             from visual_slam.map_tracking import keyframe_decision
             promote,decision=keyframe_decision(self,tracked)
         keyframe=None;ba={'status':'not_requested'}
-        if promote:
+        if promote and tracks:
             seed_tracks=tracks
             if self.config.balanced_seeding:
                 from visual_slam.map_tracking import balanced_tracks
@@ -297,6 +343,7 @@ class LocalMap:
                 lm=self._seed(t.target_point,t.target_pixels,self.current_pose)
                 if lm is not None:
                     tracked[t.target_feature]=(lm,t.target_pixels.copy());pixels.append(t.target_pixels)
+        if promote and tracked:
             keyframe=self._add_keyframe(target_id,target_time,tracked)
             if backend is not None:
                 ba=backend.optimize(self);self.optimizations.append(ba)
@@ -329,6 +376,7 @@ class StereoMappingPipeline:
     def __init__(self, vo, config=None, backend=None):
         if vo.pose_frame!='left_optical_camera':raise ValueError('Mapping requires left optical output')
         self.vo=vo;vo.export_mapping_data=True;self.config=config or MapConfig();self.backend=backend
+        vo.mapping_config = self.config
         self.maps=[];self.current=None;self.lost=False
 
     def process_frame_pair(self,*images,frame_info=None):

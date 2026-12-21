@@ -20,13 +20,14 @@ class RecoveryBoundary(unittest.TestCase):
             self.assertTrue(result['success'])
             self.assertEqual(result['recovery']['accepted'],recovered)
             np.testing.assert_array_equal(reference['transformation_matrix'],result['transformation_matrix'])
-            self.assertNotIn('mapping_error',result)
+
             if recovered:
-                self.assertNotIn('mapping_tracks',result)
+                self.assertEqual(result['mapping_tracks'],[])  # synthetic right pixels equal left
+                self.assertIn('mapping_error',result)
             else:
                 self.assertEqual(len(result['mapping_tracks']),60)
 
-    def test_missing_tracks_break_the_graph_without_breaking_vo(self):
+    def test_missing_tracks_do_not_promote_an_empty_keyframe(self):
         rig,points,T = scene()
         m = LocalMap(rig,0)
         first = m.consume(0,1,0,1,T[1],tracks(rig,points,T[0],T[1]))
@@ -36,6 +37,6 @@ class RecoveryBoundary(unittest.TestCase):
         np.testing.assert_allclose(second['pose'],T[2],atol=1e-12)
         self.assertEqual(second['status'],'insufficient_map_support')
         self.assertEqual(m.previous_tracks,{})
-        self.assertEqual(m.keyframes[second['keyframe_id']].observations,{})
-        self.assertIn(second['keyframe_id'],m.window)
+        self.assertIsNone(second["keyframe_id"])
+        self.assertNotIn(None,m.window)
         self.assertEqual(len(m.frames),3)
