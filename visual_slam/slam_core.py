@@ -196,18 +196,8 @@ class ImprovedVisualSLAM:
             iterations = int(self.adaptive_params.get_param('ransac_iterations'))
             if not np.isfinite(threshold) or threshold <= 0 or iterations <= 0:
                 return fail('invalid_input', 'Invalid RANSAC configuration')
-            best_mask, best_count, best_error = None, 0, np.inf
-            for _ in range(iterations):
-                idx = (np.random if rng is None else rng).choice(len(src), 3, replace=False)
-                if not self._valid_geometry(src[idx]) or not self._valid_geometry(dst[idx]):
-                    continue
-                T = self._estimate_transformation_kabsch(src[idx], dst[idx])
-                errors = np.linalg.norm(src @ T[:3, :3].T + T[:3, 3] - dst, axis=1)
-                mask = errors < threshold
-                count = int(mask.sum())
-                error = float(np.mean(errors[mask]**2)) if count else np.inf
-                if count > best_count or (count == best_count and error < best_error):
-                    best_mask, best_count, best_error = mask, count, error
+            best_mask, best_count = self._search_consensus(
+                src, dst, threshold, iterations, np.random if rng is None else rng)
             if best_mask is None or best_count < required:
                 return fail('rejected_estimate', 'Insufficient consensus support')
             # Refit until the accepted support is stable. Never report stale counts.
@@ -237,6 +227,22 @@ class ImprovedVisualSLAM:
             return fail('numerical_failure', str(exc))
         except (ValueError, TypeError, OverflowError) as exc:
             return fail('invalid_input', str(exc))
+
+    def _search_consensus(self, src, dst, threshold, iterations, rng):
+        """Best minimal-sample support: most inliers, then lowest mean squared error."""
+        best_mask, best_count, best_error = None, 0, np.inf
+        for _ in range(iterations):
+            idx = rng.choice(len(src), 3, replace=False)
+            if not self._valid_geometry(src[idx]) or not self._valid_geometry(dst[idx]):
+                continue
+            T = self._estimate_transformation_kabsch(src[idx], dst[idx])
+            errors = np.linalg.norm(src @ T[:3, :3].T + T[:3, 3] - dst, axis=1)
+            mask = errors < threshold
+            count = int(mask.sum())
+            error = float(np.mean(errors[mask]**2)) if count else np.inf
+            if count > best_count or (count == best_count and error < best_error):
+                best_mask, best_count, best_error = mask, count, error
+        return best_mask, best_count
 
     def estimate_pose_change_pnp(self, points_3d_t, correspondence_info, left_kp_t1, *, audit=None):
         """Return ^F_previous T_F_next in metres, inverse of raw Kabsch."""
@@ -344,13 +350,18 @@ class ImprovedVisualSLAM:
         except Exception as e:
             return np.zeros(3)
 
-    def process_frame_pair(self, left_t, right_t, left_t1, right_t1, frame_info=None):
+    def process_frame_pair(self, left_t, right_t, left_t1, right_t1, frame_info=None,
+                           measurements=None):
         """Record every attempt. After loss, start an independent local segment.
 
         trajectory remains the connected initial prefix for legacy consumers.
         pose_records is authoritative for ALL segments; each pose maps the
         declared pose_frame into that segment's own reference frame.
         No transform between disconnected segments is estimated or implied.
+
+        measurements optionally supplies (features, stereo, points, temporal)
+        already computed for these images, so a stream can reuse the previous
+        frame. Match images are then not written.
         """
         info = dict(frame_info or {})
         finder = self.correspondence_finder
@@ -376,7 +387,8 @@ class ImprovedVisualSLAM:
         if disconnected:
             self.current_pose = np.eye(4)
         try:
-            result = self._process_frame_pair_impl(left_t, right_t, left_t1, right_t1, info)
+            result = self._process_frame_pair_impl(
+                left_t, right_t, left_t1, right_t1, info, measurements)
         except Exception as exc:
             result = {'success': False, 'status': 'numerical_failure', 'error': str(exc)}
         if result.get('success', False):
@@ -424,52 +436,59 @@ class ImprovedVisualSLAM:
 
     def _process_frame_pair_impl(self, left_t: np.ndarray, right_t: np.ndarray,
                           left_t1: np.ndarray, right_t1: np.ndarray,
-                          frame_info: Dict = None) -> Dict:
+                          frame_info: Dict = None, measurements=None) -> Dict:
         """Process frame pair with working parameters and PnP comparison."""
         frame_desc = f"frames {frame_info.get('frame_t_number', '?')} -> {frame_info.get('frame_t1_number', '?')}" if frame_info else "frame pair"
         print(f"Processing {frame_desc} with Working Visual SLAM...")
         start_time = time.time()
 
         try:
-            print("1. Extracting ASIFT features...")
-            left_kp_t, left_desc_t = self.extract_features(left_t)
-            right_kp_t, right_desc_t = self.extract_features(right_t)
-            left_kp_t1, left_desc_t1 = self.extract_features(left_t1)
-            right_kp_t1, right_desc_t1 = self.extract_features(right_t1)
+            if measurements is not None:
+                features, stereo, points, temporal_matches = measurements
+                (left_kp_t, left_desc_t), (right_kp_t, right_desc_t) = features[:2]
+                (left_kp_t1, left_desc_t1), (right_kp_t1, right_desc_t1) = features[2:]
+                stereo_matches_t, stereo_matches_t1 = stereo
+                (points_3d_t, valid_matches_t), (points_3d_t1, valid_matches_t1) = points
+            else:
+                print("1. Extracting ASIFT features...")
+                left_kp_t, left_desc_t = self.extract_features(left_t)
+                right_kp_t, right_desc_t = self.extract_features(right_t)
+                left_kp_t1, left_desc_t1 = self.extract_features(left_t1)
+                right_kp_t1, right_desc_t1 = self.extract_features(right_t1)
 
-            print(f"   Features: L_t={len(left_kp_t)}, R_t={len(right_kp_t)}, L_t1={len(left_kp_t1)}, R_t1={len(right_kp_t1)}")
+                print(f"   Features: L_t={len(left_kp_t)}, R_t={len(right_kp_t)}, L_t1={len(left_kp_t1)}, R_t1={len(right_kp_t1)}")
 
-            print("2. Matching stereo features...")
-            stereo_matches_t = self.match_stereo_features(left_kp_t, left_desc_t, right_kp_t, right_desc_t)
-            stereo_matches_t1 = self.match_stereo_features(left_kp_t1, left_desc_t1, right_kp_t1, right_desc_t1)
+                print("2. Matching stereo features...")
+                stereo_matches_t = self.match_stereo_features(left_kp_t, left_desc_t, right_kp_t, right_desc_t)
+                stereo_matches_t1 = self.match_stereo_features(left_kp_t1, left_desc_t1, right_kp_t1, right_desc_t1)
 
-            # Save stereo matches visualization
-            if frame_info:
-                self.visualization_system.save_stereo_matches(
-                    left_t, right_t, left_kp_t, right_kp_t, stereo_matches_t,
-                    frame_info.get('frame_t_number', 0)
+                # Save stereo matches visualization
+                if frame_info:
+                    self.visualization_system.save_stereo_matches(
+                        left_t, right_t, left_kp_t, right_kp_t, stereo_matches_t,
+                        frame_info.get('frame_t_number', 0)
+                    )
+                    self.visualization_system.save_stereo_matches(
+                        left_t1, right_t1, left_kp_t1, right_kp_t1, stereo_matches_t1,
+                        frame_info.get('frame_t1_number', 1)
+                    )
+
+                print("3. Robust triangulation...")
+                points_3d_t, valid_matches_t = self.triangulate_stereo_points(left_kp_t, right_kp_t, stereo_matches_t)
+                points_3d_t1, valid_matches_t1 = self.triangulate_stereo_points(left_kp_t1, right_kp_t1, stereo_matches_t1)
+
+                print("4. Smart temporal matching...")
+                temporal_matches = self.temporal_matcher.match_temporal_features_smart(
+                    left_kp_t, left_desc_t, left_kp_t1, left_desc_t1
                 )
-                self.visualization_system.save_stereo_matches(
-                    left_t1, right_t1, left_kp_t1, right_kp_t1, stereo_matches_t1,
-                    frame_info.get('frame_t1_number', 1)
-                )
 
-            print("3. Robust triangulation...")
-            points_3d_t, valid_matches_t = self.triangulate_stereo_points(left_kp_t, right_kp_t, stereo_matches_t)
-            points_3d_t1, valid_matches_t1 = self.triangulate_stereo_points(left_kp_t1, right_kp_t1, stereo_matches_t1)
-
-            print("4. Smart temporal matching...")
-            temporal_matches = self.temporal_matcher.match_temporal_features_smart(
-                left_kp_t, left_desc_t, left_kp_t1, left_desc_t1
-            )
-
-            # Save temporal matches visualization
-            if frame_info:
-                self.visualization_system.save_temporal_matches(
-                    left_t, left_t1, left_kp_t, left_kp_t1, temporal_matches,
-                    frame_info.get('frame_t_number', 0),
-                    frame_info.get('frame_t1_number', 1)
-                )
+                # Save temporal matches visualization
+                if frame_info:
+                    self.visualization_system.save_temporal_matches(
+                        left_t, left_t1, left_kp_t, left_kp_t1, temporal_matches,
+                        frame_info.get('frame_t_number', 0),
+                        frame_info.get('frame_t1_number', 1)
+                    )
 
             print("5. 3D correspondence finding...")
             recovery = None
