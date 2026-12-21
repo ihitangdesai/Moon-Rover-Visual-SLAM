@@ -101,7 +101,7 @@ def gate(metrics):
     ratios={k:{f:metrics[k][f]/base[f] for f in
              ['rpe_mm','rpe_deg','ate_m','end_m','end_deg','median','p90','rms']}
             for k in ('B1_online','B1_retro')}
-    return dict(ratios=ratios,benefit=min(ratios['B1_retro'][f] for f in ['ate_m','median'])<=.95,
+    return dict(ratios=ratios,benefit=bool(min(ratios['B1_retro'][f] for f in ['ate_m','median'])<=.95),
                 preservation=all(v<=1.05 for r in ratios.values() for v in r.values()))
 
 

@@ -30,5 +30,7 @@ class PrefixTests(unittest.TestCase):
         m['B1_retro']['median']=.95
         m['B1_online']['p90']=1.05
         self.assertTrue(gate(m)['benefit'] and gate(m)['preservation'])
+        import json
+        self.assertTrue(json.loads(json.dumps(gate(m)))["benefit"])
         m['B1_online']['p90']=1.05001
         self.assertFalse(gate(m)['preservation'])
