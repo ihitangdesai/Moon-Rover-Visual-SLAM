@@ -24,6 +24,9 @@ Path length on 819 nearly straight edges: 0.99974 of reference. Metric scale is 
 | Position error m | .07 | .25 | .51 | .94 | 1.55 | 2.81 | 3.93 |
 | Rotation error deg | .78 | .74 | 1.09 | 1.39 | 1.74 | 2.23 | 3.23 |
 
+**Update:** the [rotation study](ROTATION_DRIFT_REPORT.md) found the reference, not VO, at fault in frames 117-130. Findings 3 and 5
+below are superseded for that stretch. The numbers above are unchanged.
+
 ## Findings
 1. **Drift is rotational.** Scale is right to 0.03% and position error grows faster than distance. 3.42 m of the final
    3.93 m is along the starting camera's y axis, its down axis: the path slowly tilts.
