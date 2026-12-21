@@ -13,6 +13,10 @@
 - A bug fix comes with a test that fails without it.
 - A speed or structure change must reproduce the earlier poses exactly, or state the measured difference.
 
+## Long or parallel runs
+- Measure one part's peak memory first, then start all parts through `tools/run_parts.py`. It keeps 3 GB free.
+- Long jobs must resume after an interruption without changing their result.
+
 ## Experiments
 1. Write the question, method, data, metrics and pass mark in a `*_PLAN.md`. Commit it before running.
 2. The estimator never reads a true path. Scoring and diagnosis are separate programs.
