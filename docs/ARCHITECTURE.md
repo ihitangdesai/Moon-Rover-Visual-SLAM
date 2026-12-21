@@ -1,0 +1,52 @@
+# Architecture
+
+## From photos to a path
+Entry point: `StreamingStereoVO.push()` in `visual_slam/streaming.py`. It takes one stereo pair and returns one pose or an
+explicit loss. It runs the reference estimator in `visual_slam/slam_core.py` with parallel versions of the slow parts.
+
+| Step | What happens | Code | Settings that matter |
+|---|---|---|---|
+| 1. Features | ASIFT: SIFT on 21 simulated views of each photo | `streaming.py`, `feature_extraction.py` | 6 tilts, 4 rotations |
+| 2. Stereo matches | Left to right descriptor search and ratio test | `slam_core.py` | ratio .8, rows within 100 px for our .31 m baseline |
+| 3. 3D points | Midpoint of the two viewing rays | `triangulation.py` | 1 mm to 500 m, reprojection up to 30 px |
+| 4. Temporal matches | Previous left photo to current left photo, then an epipolar check | `temporal_matching.py` | ratio .8, 5 px |
+| 5. 3D check | Distance, descriptor, then one rigid motion must explain at least half the points | `correspondence_validation.py` | 1000 trials, 1 m |
+| 6. Motion | PnP with RANSAC: previous 3D points to current left pixels | `slam_core.py` | 8 px, 1000 trials, at least half must agree |
+| 7. Path | Each motion multiplies the last pose | `slam_core.py` | none |
+
+- PnP is used unless its inlier count is at most 80% of the direct 3D alignment (Kabsch). All 1093 baseline steps used PnP.
+- **Recovery** (`pnp_recovery`, on in streaming): if step 5 rejects everything, PnP tries the points from before that check.
+- **After a loss** the pose is `None`, and a new segment starts with no claimed relation to the old one.
+- **Repeatable:** the random seed is fixed per step, so an edge depends only on its two frames.
+
+## Optional parts
+| Part | Code | State |
+|---|---|---|
+| Local map and map tracking | `local_mapping.py`, `map_tracking.py` | Works, off by default |
+| Bundle adjustment | `local_ba.py`, GTSAM | Works, off by default: position got worse |
+| Loop closure, place recognition | `loop_closure.py`, `place_recognition.py`, `slam_enhanced.py` | **Not functional:** a loop never becomes a constraint, so the path never changes |
+
+## Known limits
+- Errors add up. Nothing corrects the path over long distances yet.
+- PnP treats the 3D points as exact and equally good, though far points are much less certain ([Phase 5A](../PHASE5A_REPORT.md)).
+- The stereo row limit is loose. Correct matches lie on the same row, yet 2.3% of matches in 28 sampled Moon_1 frames were more than 1.5 px
+  off. PnP ignores many bad points, but this has not been tested as a drift source.
+- Inlier count and pixel error are not a calibrated confidence.
+- About 1.5 to 2 s per frame on Moon images on the development laptop.
+
+## Who may see the true path
+```
+images + calibration --> estimator --> recorded poses --> scoring, diagnosis, live viewer <-- true path
+```
+The estimator never opens a reference file. Rendered depth and IMU are used for offline diagnosis only.
+
+## Site and live view
+- `tools/live_view.py`: the pipeline writes each frame's result to `E:\LuSNAR_results\live`. The local server adds the true path and errors.
+  A display fault is reported once and cannot stop a run. `LIVE=0` turns it off for `lunar_run`, as speed tests need.
+- `tools/serve_site.py` listens on this computer only. `web/` is public material. `live/` is private and kept outside it.
+- `web/world.js` (3D map), `run.js` (frames and photo overlays) and `timeline.js` are shared by all pages. No build step.
+- `tools/export_web.py` turns a recorded run into the site's data.
+
+## Older code
+`monolithic_code.py`, `verify_slam_lusnar.py`, `analyse_moon1_full*.py` and `run_slam_hpc.sh` predate the package. They are kept
+as history and are not part of the current pipeline. Many files in `tools/` belong to one finished study, named in its report.

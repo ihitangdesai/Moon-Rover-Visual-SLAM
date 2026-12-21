@@ -1,0 +1,16 @@
+# Changelog
+
+Newest first. Git history has the detail.
+
+## 2026-12-21
+- **Docs:** architecture, decisions, roadmap, experiment index, data guide, and a test that keeps them linked.
+- **Step 2a:** traced the Moon_1 rotation error to two causes. Added a four-source comparison tool.
+- **Engineering:** corrected README, contribution guide, one-command tests, verified local backup. Commits now carry Hitang Desai's name.
+- **Live view:** private page that shows each run as it happens.
+- **Site:** plain-language story, 3D map and full replay of the Moon_1 run.
+- **Lunar baseline:** full Moon_1 run recorded and scored.
+- **Streaming:** frame-by-frame interface, 8.8 times faster than the original on KITTI 04.
+
+## Before 2026-12-21
+- Estimator corrections, optional mapping and bundle adjustment, and the KITTI, LuSNAR and SPICE studies.
+  See the [experiment index](docs/EXPERIMENTS.md).

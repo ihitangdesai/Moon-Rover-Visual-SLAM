@@ -8,6 +8,7 @@
 - `tools/backup.sh` writes a verified copy of every branch to the E: drive. It is not a substitute for a remote.
 
 ## Code
+- Change the matching page in `docs/` in the same commit, and add a line to `CHANGELOG.md` for anything a user would notice.
 - Reuse before adding. Default behaviour does not change silently: new estimator features start switched off.
 - A bug fix comes with a test that fails without it.
 - A speed or structure change must reproduce the earlier poses exactly, or state the measured difference.

@@ -38,4 +38,4 @@ Datasets are read from `/mnt/e/LuSNAR` and `/mnt/e/KITTI-Odometry/verified`, and
 | `web/`, `live/` | Public site, and the private live view |
 | `*_PLAN.md`, `*_REPORT.md` | Each experiment's protocol, committed before its run, and its result |
 
-How we work: [CONTRIBUTING.md](CONTRIBUTING.md).
+All documentation starts at [docs/README.md](docs/README.md).
