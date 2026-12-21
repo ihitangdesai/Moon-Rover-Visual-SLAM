@@ -1,0 +1,71 @@
+import unittest
+
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+from visual_slam.stereo_motion import _project, refine, triangulate
+
+F, C, B = 610.17784, (512., 512.), .31
+
+
+def scene(rng, n=1500, noise=0.):
+    z = np.exp(rng.uniform(np.log(1.5), np.log(40), n))
+    X = np.c_[rng.uniform(-.7, .7, n)*z, rng.uniform(-.2, .7, n)*z, z]
+    T = np.eye(4)
+    T[:3, :3] = Rotation.from_rotvec([.2, -.3, .1], degrees=True).as_matrix()
+    T[:3, 3] = .01, .02, .24
+    Y = (X-T[:3, 3]) @ T[:3, :3]
+    a, b = (_project(p, F, C, B)[0]+rng.normal(0, noise, (n, 4)) if noise else _project(p, F, C, B)[0] for p in (X, Y))
+    return a, b, T
+
+
+def off(T):
+    D = np.eye(4)
+    D[:3, :3] = Rotation.from_rotvec([.1, .1, -.1], degrees=True).as_matrix()
+    D[:3, 3] = .01
+    return T @ D
+
+
+class StereoMotionTests(unittest.TestCase):
+    def test_exact_data(self):
+        a, b, T = scene(np.random.default_rng(1))
+        found, ok = refine(a, b, off(T), F, C, B)
+        self.assertTrue(ok)
+        np.testing.assert_allclose(found, T, atol=1e-7)
+
+    def test_wrong_matches_are_ignored(self):
+        a, b, T = scene(np.random.default_rng(2), noise=.2)
+        b[:150] += np.random.default_rng(3).uniform(5, 40, (150, 4))
+        b[:150, 2] = b[:150, 0]-5
+        found, ok = refine(a, b, off(T), F, C, B)
+        self.assertTrue(ok)
+        self.assertLess(np.degrees(Rotation.from_matrix(found[:3, :3].T @ T[:3, :3]).magnitude()), .02)
+        self.assertLess(np.linalg.norm(found[:3, 3]-T[:3, 3]), .003)
+
+    def test_better_than_trusting_the_points(self):
+        import cv2 as cv
+        K = np.array([[F, 0, C[0]], [0, F, C[1]], [0, 0, 1]])
+        ours, pnp = [], []
+        for k in range(12):
+            a, b, T = scene(np.random.default_rng(10+k), noise=.3)
+            keep = (a[:, 0]-a[:, 2] > 1) & (b[:, 0]-b[:, 2] > 1)
+            a, b = a[keep], b[keep]
+            _, r, t = cv.solvePnP(triangulate(a, F, C, B), b[:, :2].copy(), K, None)
+            W = np.eye(4)
+            W[:3, :3], W[:3, 3] = cv.Rodrigues(r)[0], t[:, 0]
+            start = np.linalg.inv(W)
+            found, ok = refine(a, b, start, F, C, B)
+            self.assertTrue(ok)
+            for out, M in ((pnp, start), (ours, found)):
+                out.append(np.linalg.norm(M[:3, 3]-T[:3, 3]))
+        self.assertLess(np.mean(ours), np.mean(pnp))
+
+    def test_too_few_points_keeps_the_start(self):
+        a, b, T = scene(np.random.default_rng(4), n=5)
+        found, ok = refine(a, b, T, F, C, B)
+        self.assertFalse(ok)
+        self.assertIs(found, T)
+
+
+if __name__ == '__main__':
+    unittest.main()

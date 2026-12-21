@@ -1,0 +1,85 @@
+"""Motion between two rectified stereo frames from all four images at once.
+
+PnP treats triangulated points as exact. Here each point may move, so depth that the images do not
+fix well has little influence. Points are eliminated, leaving a 6x6 system per step.
+"""
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+
+def _project(p, f, c, b):
+    """Pixels (uL, vL, uR, vR) and their derivative by the camera-frame point."""
+    x, y, z = p.T
+    zero = np.zeros_like(z)
+    uv = np.stack([f*x/z+c[0], f*y/z+c[1], f*(x-b)/z+c[0], f*y/z+c[1]], 1)
+    J = np.stack([np.stack([f/z, zero, -f*x/z**2], 1), np.stack([zero, f/z, -f*y/z**2], 1),
+                  np.stack([f/z, zero, -f*(x-b)/z**2], 1), np.stack([zero, f/z, -f*y/z**2], 1)], 1)
+    return uv, J
+
+
+def triangulate(obs, f, c, b):
+    """Depth from disparity, bearing from the left pixel."""
+    z = f*b/(obs[:, 0]-obs[:, 2])
+    return np.c_[(obs[:, 0]-c[0])*z/f, (obs[:, 1]+obs[:, 3]-2*c[1])/2*z/f, z]
+
+
+def refine(source, target, T, f, c, b, scale=1., steps=20):
+    """Refine increment T (target camera to source camera, metres).
+
+    source and target are n x 4 pixels (uL, vL, uR, vR). Returns (T, converged).
+    """
+    good = (source[:, 0]-source[:, 2] > .1) & (target[:, 0]-target[:, 2] > .1)
+    source, target = source[good], target[good]
+    if len(source) < 6:
+        return T, False
+    W = np.linalg.inv(T)
+    R, t = W[:3, :3], W[:3, 3]
+    X = triangulate(source, f, c, b)
+
+    def evaluate(R, t, X):
+        Y = X @ R.T+t
+        if (X[:, 2] <= .05).any() or (Y[:, 2] <= .05).any():
+            return None
+        (a, Ja), (d, Jd) = _project(X, f, c, b), _project(Y, f, c, b)
+        r = np.concatenate([source-a, target-d], 1)
+        return r, Ja, Jd, X @ R.T, scale**2*np.log1p((r**2).sum(1)/scale**2).sum()
+
+    # Points first: a good start keeps the joint problem close to linear.
+    now, damping = evaluate(R, t, X), 1e-6
+    if now is None:
+        return T, False
+    for _ in range(steps):
+        r, Ja, Jd, RX, cost = now
+        w = 1/(1+(r**2).sum(1)/scale**2)
+        # Left perturbation of the target pose: Y = exp(w) R X + t + dt
+        skew = np.zeros((len(X), 3, 3))
+        skew[:, 0, 1], skew[:, 0, 2], skew[:, 1, 2] = RX[:, 2], -RX[:, 1], RX[:, 0]
+        skew -= skew.transpose(0, 2, 1)
+        Jp = np.concatenate([np.zeros((len(X), 4, 6)), np.concatenate([Jd @ skew, Jd], 2)], 1)
+        Jx = np.concatenate([Ja, Jd @ R], 1)
+        Hpx, Hxx = np.einsum('nki,nkj->nij', Jp, Jx), np.einsum('nki,nkj->nij', Jx, Jx)
+        gp, gx = np.einsum('nki,nk->ni', Jp, r), np.einsum('nki,nk->ni', Jx, r)
+        Hxx += damping*np.einsum('nii->ni', Hxx)[:, :, None]*np.eye(3)
+        inv = np.linalg.inv(Hxx)
+        K = Hpx @ inv
+        A = np.einsum('n,nij->ij', w, np.einsum('nki,nkj->nij', Jp, Jp)-K @ Hpx.transpose(0, 2, 1))
+        g = np.einsum('n,ni->i', w, gp-np.einsum('nij,nj->ni', K, gx))
+        try:
+            d = np.linalg.solve(A+damping*np.diag(np.diag(A)), g)
+        except np.linalg.LinAlgError:
+            return T, False
+        dx = np.einsum('nij,nj->ni', inv, gx-np.einsum('nij,i->nj', Hpx, d))
+        dR = Rotation.from_rotvec(d[:3]).as_matrix()
+        new = dR @ R, t+d[3:], X+dx
+        trial = evaluate(*new)
+        if trial is None or trial[4] > cost*(1+1e-12):
+            damping *= 10
+            if damping > 1e3:
+                break
+            continue
+        (R, t, X), now, damping = new, trial, max(damping/10, 1e-9)
+        if np.abs(d[:3]).max() < 1e-8 and np.abs(d[3:]).max() < 1e-7:
+            W = np.eye(4)
+            W[:3, :3], W[:3, 3] = R, t
+            return np.linalg.inv(W), True
+    return T, False
