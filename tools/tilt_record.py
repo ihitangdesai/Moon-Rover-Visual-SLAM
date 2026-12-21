@@ -1,6 +1,8 @@
 """Record matches and baseline motion for five seeds in one pass. See TILT_FIX_PLAN.md. Never opens a true path.
 
-  python -m tools.tilt_record OUT Moon_1 FIRST LAST [live]
+  python -m tools.tilt_record OUT Moon_1 FIRST LAST [live] [WORKERS]
+
+Run the same command again after an interruption: finished frames are kept and the rest is recorded.
 
 Edges end at FIRST+1..LAST. FIRST must be divisible by 5. Shards need no overlap: an edge depends only on its two frames.
 """
@@ -65,7 +67,27 @@ class Recorder:
         return r, data, mask
 
 
-def main(out, name, first, last, live=''):
+def finished(file, first):
+    """Keep rows of complete target frames only. Returns the last complete target, or FIRST."""
+    if not file.exists():
+        return first
+    rows = []
+    for line in file.read_bytes().split(b'\n')[:-1]:  # an unfinished last line has no line end
+        rows.append((json.loads(line)['target'], line))
+    done, keep = first, []
+    while True:
+        part = [line for t, line in rows if t == done+1]
+        if len(part) != len(SEEDS)*(2 if (done+1) % STEP == 0 else 1):
+            break
+        keep += part
+        done += 1
+    new = file.with_suffix('.tmp')
+    new.write_bytes(b''.join(line+b'\n' for line in keep))
+    new.replace(file)
+    return done
+
+
+def main(out, name, first, last, live='', workers=6):
     first, last, out = int(first), int(last), Path(out)
     if first % STEP:
         raise SystemExit('FIRST must be divisible by 5')
@@ -74,18 +96,24 @@ def main(out, name, first, last, live=''):
         (out/k).mkdir(parents=True, exist_ok=True)
     root = LUSNAR/name
     names = sorted(p.name for p in (root/'image0/color').glob('*.png'))
-    rec, view = Recorder(10), None
+    rec, view = Recorder(int(workers)), None
     last_frame = key = None
-    with (out/f'edges_{first:04}.jsonl').open('x') as log:
-        for i in range(first, last+1):
+    file = out/f'edges_{first:04}.jsonl'
+    done = finished(file, first)
+    if done == last:
+        print('already complete', name, first, last)
+        return
+    with file.open('a') as log:
+        # Start again from a frame that is also a 5-frame key, and skip what is already stored.
+        for i in range(done-done % STEP, last+1):
             start = time.perf_counter()
             images = [cv.imread(str(root/k/'color'/names[i]), cv.IMREAD_GRAYSCALE) for k in ('image0', 'image1')]
             now = dict(id=i, time=int(names[i][:-4]), images=images, features=quiet(rec.vo.extract_pair, images))
             found = time.perf_counter()-start
             now['stereo'] = rec.stereo(now['features'])
-            result = None
+            result, lines = None, []
             for step, source in ((1, last_frame), (STEP, key if i % STEP == 0 else None)):
-                if source is None:
+                if source is None or i <= done:
                     continue
                 arrays = {}
                 for seed in SEEDS:
@@ -93,12 +121,13 @@ def main(out, name, first, last, live=''):
                     if step == 1 and seed == SEEDS[0]:
                         result, shown = r, dict(rec.seen)
                     arrays[f'obs{seed}'], arrays[f'inlier{seed}'] = data, mask
-                    log.write(json.dumps(dict(
+                    lines.append(json.dumps(dict(
                         source=source['id'], target=i, step=step, seed=seed, time_ns=now['time'], method=r.get('chosen_method'),
                         n=len(mask), inliers=int(mask.sum()), reason=r.get('error'),
                         T=r['transformation_matrix'].tolist() if r['success'] else None))+'\n')
                 np.savez(out/f'step{step}'/f'{i:04}.npz', **arrays)
-                log.flush()
+            log.write(''.join(lines))  # after its files, so a stored row always has its data
+            log.flush()
             if live:
                 shown = {} if result is None else shown
                 ok = bool(result and result['success'])
