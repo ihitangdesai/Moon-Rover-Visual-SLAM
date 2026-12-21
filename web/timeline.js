@@ -29,11 +29,11 @@ export class Timeline {
     x.font = '13px Schola'; x.fillStyle = COLOR.dust; x.textBaseline = 'alphabetic'
     x.textAlign = 'left'; x.fillText('Position error', 0, 13)
     x.textAlign = 'right'; x.fillText(this.max.toFixed(2)+' m', w, 13)
-    // The stretch where the estimate and truth disagree most.
+    // Where the dataset's path disagrees with its own photos. See ROTATION_DRIFT_REPORT.md.
     if (this.rough) {
       const [a, b] = this.rough
       x.fillStyle = '#ffffff12'; x.fillRect(X(a), 20, X(b)-X(a), base-20)
-      x.fillStyle = COLOR.dust; x.textAlign = 'left'; x.fillText('Rough stretch', X(b)+6, 34)
+      x.fillStyle = COLOR.dust; x.textAlign = 'left'; x.fillText('Reference unreliable', X(b)+6, 34)
     }
     const area = to => {
       x.beginPath(); x.moveTo(0, base)
