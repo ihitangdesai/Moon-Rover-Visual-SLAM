@@ -94,6 +94,7 @@ class MapConfig:
     geometric_keyframes: bool = False
     stable_lifecycle: bool = False
     information_guard: bool = False
+    eviction_aware_seeding: bool = False
 
 
 def export_stereo_tracks(core, source_points, target_points, info, inliers,
@@ -158,6 +159,8 @@ class LocalMap:
         self.rig=rig;self.segment_id=segment_id;self.config=config or MapConfig()
         if self.config.window_size<2 or self.config.max_landmarks<self.config.min_shared:
             raise ValueError('Invalid local map bounds')
+        if self.config.eviction_aware_seeding and self.config.stable_lifecycle:
+            raise ValueError('Eviction-aware seeding requires the Phase 4A capacity policy')
         self.keyframes={};self.landmarks={};self.window=deque()
         self.frames=[];self.previous_tracks={};self.current_pose=np.eye(4)
         self.last_image_id=None;self.frames_since_keyframe=0;self.optimizations=[]
@@ -198,11 +201,27 @@ class LocalMap:
     def _consistent(self, pose, point, pixels):
         return _consistent(self.rig, self.config.pixel_gate, pose, point, pixels)
 
-    def _seed(self, point, pixels, pose):
+    def _expiring(self, transferred):
+        """IDs losing their last active observation on this selected promotion."""
+        if not self.config.eviction_aware_seeding or len(self.window) < self.config.window_size:
+            return frozenset()
+        remaining = set(list(self.window)[1:])
+        return frozenset(j for j in self.keyframes[self.window[0]].observations
+                         if j not in transferred and self.landmarks[j].state == 'active'
+                         and not any(k in remaining and o.active
+                                     for k, o in self.landmarks[j].observations.items()))
+
+    def _seed(self, point, pixels, pose, expiring=frozenset()):
         if not np.isfinite(point).all() or point[2]<=0:return self._reject_seed('invalid_depth')
         world=(pose@np.r_[point,1.])[:3]
         if not self._consistent(pose,world,pixels):return self._reject_seed('stereo_reprojection')
-        if sum(l.state=='active' and (not self.config.stable_lifecycle or l.tracking_state=='eligible') for l in self.landmarks.values())>=self.config.max_landmarks:return self._reject_seed('capacity')
+        # Reserve only the post-slide capacity. Keep outgoing IDs in the
+        # duplicate check until _add_keyframe commits the actual retirement.
+        occupied = sum(l.state == 'active' and l.id not in expiring and
+                       (not self.config.stable_lifecycle or l.tracking_state == 'eligible')
+                       for l in self.landmarks.values())
+        if occupied >= self.config.max_landmarks:
+            return self._reject_seed('capacity')
         # Suppress duplicates of active but temporarily untracked landmarks.
         # Do not merge identities or claim relocalization from this check.
         for lm in self.landmarks.values():
@@ -252,6 +271,20 @@ class LocalMap:
             pose=self.keyframes[r['anchor']].pose@r['relative']) for r in self.frames]
 
     def consume(self, source_id, target_id, source_time, target_time, increment, tracks, backend=None):
+        args = source_id, target_id, source_time, target_time, increment, tracks, backend
+        if not self.config.eviction_aware_seeding:
+            return self._consume(*args)
+        # Stage the opt-in transaction privately. An exception leaves the live
+        # map intact. A normal BA rejection keeps the unoptimized VO update.
+        from copy import deepcopy
+        staged = deepcopy(self)
+        result = staged._consume(*args)
+        if result['active_landmarks'] > self.config.max_landmarks:
+            raise RuntimeError('Landmark capacity exceeded')
+        self.__dict__.update(staged.__dict__)
+        return result
+
+    def _consume(self, source_id, target_id, source_time, target_time, increment, tracks, backend):
         increment=rigid_transform(increment)
         if source_id==target_id:raise ValueError('Repeated image identity')
         if source_time is not None and target_time is not None and target_time<=source_time:raise ValueError('Non-increasing timestamps')
@@ -332,6 +365,7 @@ class LocalMap:
             promote,decision=keyframe_decision(self,tracked)
         keyframe=None;ba={'status':'not_requested'}
         if promote and tracks:
+            expiring = self._expiring(used)
             seed_tracks=tracks
             if self.config.balanced_seeding:
                 from visual_slam.map_tracking import balanced_tracks
@@ -340,11 +374,16 @@ class LocalMap:
                 if t.target_feature in tracked or t.target_feature in rejected_targets:continue
                 if self._duplicate(t.target_pixels,pixels):
                     association_counts['duplicate_seed_pixels']+=1;continue
-                lm=self._seed(t.target_point,t.target_pixels,self.current_pose)
+                lm=self._seed(t.target_point,t.target_pixels,self.current_pose,
+                              **({'expiring': expiring} if expiring else {}))
                 if lm is not None:
                     tracked[t.target_feature]=(lm,t.target_pixels.copy());pixels.append(t.target_pixels)
         if promote and tracked:
             keyframe=self._add_keyframe(target_id,target_time,tracked)
+            if self.config.eviction_aware_seeding:
+                association_counts['expiring_ids'] = sorted(expiring)
+                if any(self.landmarks[j].state != 'retired' for j in expiring):
+                    raise RuntimeError('Reserved landmark did not expire')
             if backend is not None:
                 ba=backend.optimize(self);self.optimizations.append(ba)
                 self.current_pose=self.keyframes[keyframe].pose.copy()
