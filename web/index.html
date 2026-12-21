@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lunar rover replay</title>
+<link rel="stylesheet" href="site.css">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
+</head>
+<body>
+<header>
+  <h1>Visual SLAM for moon rovers</h1>
+  <p>A rover finds its way across 261 m of simulated Moon using two cameras.</p>
+  <button id="about-open" type="button">About this run</button>
+</header>
+
+<main>
+  <section id="world" aria-label="3D map of the drive">
+    <canvas id="scene" tabindex="0" aria-label="3D map. Drag to orbit, scroll to zoom."></canvas>
+    <div id="off" aria-live="off">
+      <strong><output id="error">0.00</output><small>m off</small></strong>
+      <span>after <output id="distance">0</output> m driven</span>
+    </div>
+    <ul id="key">
+      <li class="est">Rover's estimate</li>
+      <li class="ref">True path</li>
+      <li class="gap">Error between them</li>
+    </ul>
+    <div id="views" role="group" aria-label="Map camera">
+      <button type="button" data-view="follow" aria-pressed="true">Follow</button>
+      <button type="button" data-view="above" aria-pressed="false">From above</button>
+      <button type="button" data-view="free" aria-pressed="false">Free</button>
+    </div>
+    <p id="loading" role="status">Loading the map</p>
+  </section>
+
+  <section id="eyes" aria-label="What the rover sees">
+    <div id="modes" role="group" aria-label="Camera overlay">
+      <button type="button" data-mode="features" aria-pressed="false">Features</button>
+      <button type="button" data-mode="stereo" aria-pressed="true">Left to right</button>
+      <button type="button" data-mode="flow" aria-pressed="false">Frame to frame</button>
+    </div>
+    <canvas id="photo" aria-label="Rover camera view with overlay"></canvas>
+    <p id="caption"></p>
+    <dl id="funnel"></dl>
+    <table>
+      <caption>Movement since the previous frame</caption>
+      <thead><tr><th></th><th scope="col">Estimate</th><th scope="col">Error</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Moved</th><td id="move"></td><td id="move-error"></td></tr>
+        <tr><th scope="row">Turned</th><td id="turn"></td><td id="turn-error"></td></tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+
+<footer>
+  <button id="play" type="button" aria-label="Play">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path id="play-icon" d="M7 4l13 8-13 8z"/></svg>
+  </button>
+  <div id="track">
+    <canvas id="chart" aria-hidden="true"></canvas>
+    <input id="seek" type="range" min="0" max="1093" value="0" step="1" aria-label="Frame">
+    <div id="tip" hidden></div>
+  </div>
+  <button id="speed" type="button" aria-label="Playback speed">1x</button>
+</footer>
+
+<dialog id="about">
+  <h2>About this run</h2>
+  <p>The images are <b>simulated</b>, from Moon_1 in the public LuSNAR dataset (MIT licence). The rover's path is
+  estimated from the stereo images alone. The true path is used only afterwards, to measure error.</p>
+  <p>All 1,094 frames were tracked. The estimate ends 3.93 m from the truth after 261 m, or 1.5%. This is one run on
+  one sequence. Position error uses the dataset's published camera mount.</p>
+  <p>This is a recording. The pipeline currently takes about 2 seconds per frame, so it does not yet run in real time.
+  Loop closure is in development and is not part of this run.</p>
+  <p>The map holds <span id="points"></span> measured points, thinned for display and shaded by the pixel each came from. Camera overlays
+  show a sample of the features and matches. The counts beside them are the full numbers.</p>
+  <p><b>Keys:</b> space plays, arrows step one frame, shift with arrows steps ten.</p>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<script type="module" src="replay.js"></script>
+</body>
+</html>
