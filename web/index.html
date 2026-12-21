@@ -7,10 +7,12 @@
 <meta name="description" content="How a rover can find its way across the Moon using only two cameras. A project by Hitang Desai.">
 <link rel="stylesheet" href="site.css">
 <link rel="stylesheet" href="story.css">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
 </head>
 <body class="story">
 <nav>
   <a href="#top">Hitang Desai</a>
+  <a href="#map3d">3D map</a>
   <a href="#how">How it works</a>
   <a href="#result">Result</a>
   <a href="#contact">Contact</a>
@@ -23,6 +25,28 @@
     <p>I built software that lets a rover work out where it is just by looking around.</p>
     <p class="go"><a class="button" href="replay.html">Watch the full drive</a> <a href="#how">See how it works</a></p>
   </div>
+</section>
+
+<section id="map3d">
+  <h2>Watch it build the map as it drives</h2>
+  <p>Every point here was measured by the rover's own two cameras. Drag to look around.</p>
+  <div id="world">
+    <canvas id="scene" tabindex="0" aria-label="3D map of the drive, being built. Drag to look around."></canvas>
+    <div id="off"><strong><output id="error">0.00</output><small>m off</small></strong>
+      <span>after <output id="distance">0</output> m driven</span></div>
+    <ul id="key">
+      <li class="est">Rover's estimate</li>
+      <li class="ref">True path</li>
+      <li class="gap">Error between them</li>
+    </ul>
+    <div id="views" role="group" aria-label="Map camera">
+      <button type="button" data-view="follow" aria-pressed="true">Follow</button>
+      <button type="button" data-view="above" aria-pressed="false">From above</button>
+      <button type="button" data-view="free" aria-pressed="false">Free</button>
+    </div>
+    <p id="loading" role="status">Loading the map</p>
+  </div>
+  <p class="go"><button class="button" id="tour" type="button">Pause</button> <a href="replay.html">Open the full replay, with what the rover sees</a></p>
 </section>
 
 <section id="why">

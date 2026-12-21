@@ -48,8 +48,8 @@ export class Recording {
 
 /* ---------- Camera view ---------- */
 export class Photo {
-  constructor(canvas, {mode = 'stereo', onPick = () => {}, say = () => {}, room = w => w*.75} = {}) {
-    Object.assign(this, {canvas, mode, onPick, say, room})
+  constructor(canvas, {mode = 'stereo', onPick = () => {}, say = () => {}, room = w => w*.75, least = .48, size = [1024, 1024]} = {}) {
+    Object.assign(this, {canvas, mode, onPick, say, room, least, size})
     this.before = null // an earlier photo to show in its place
     this.hover = -1
     new ResizeObserver(() => this.draw()).observe(canvas.parentElement)
@@ -63,24 +63,24 @@ export class Photo {
     const w = this.canvas.clientWidth, pair = this.mode === 'stereo'
     // One photo is cropped to leave room for the numbers, mostly from the empty sky.
     const side = pair ? (w-4)/2 : w
-    const h = pair ? side : Math.min(w*.75, Math.max(w*.48, this.room(w)))
-    return {w, h, side, pair, k: side/1024, top: pair ? 0 : -(side-h)*.8}
+    const tall = side*this.size[1]/this.size[0], h = pair ? tall : Math.min(tall, w*.75, Math.max(w*this.least, this.room(w)))
+    return {w, h, side, tall, pair, k: side/this.size[0], top: pair ? 0 : -(tall-h)*.8}
   }
   draw() {
     if (!this.data) return
-    const {w, h, side, pair, k, top} = this.layout(), dpr = Math.min(devicePixelRatio, 2), c = this.canvas
+    const {w, h, side, tall, pair, k, top} = this.layout(), dpr = Math.min(devicePixelRatio, 2), c = this.canvas
     if (!w) return
     c.style.height = h+'px'
     c.width = w*dpr; c.height = h*dpr
     const x = c.getContext('2d'), d = this.data
     x.scale(dpr, dpr)
     x.imageSmoothingQuality = 'high'
-    x.drawImage(this.before ?? d.left, 0, top, side, side)
-    if (pair) x.drawImage(d.right, side+4, 0, side, side)
+    x.drawImage(this.before ?? d.left, 0, top, side, tall)
+    if (pair) x.drawImage(d.right, side+4, 0, side, tall)
     x.fillStyle = pair ? 'rgba(0,0,0,.28)' : 'rgba(0,0,0,.12)'
     x.fillRect(0, 0, w, h)
-    this.crosses(x, 0, top, side)
-    if (pair) this.crosses(x, side+4, 0, side)
+    this.crosses(x, 0, top, side, tall)
+    if (pair) this.crosses(x, side+4, 0, side, tall)
     if (this.mode === 'features') {
       x.fillStyle = COLOR.est
       for (let i = 0; i < d.fl.length; i += 2) { x.beginPath(); x.arc(d.fl[i]*k, d.fl[i+1]*k+top, 1.5, 0, 7); x.fill() }
@@ -103,11 +103,11 @@ export class Photo {
       if (this.hover >= 0) { x.strokeStyle = x.fillStyle = COLOR.sun; x.lineWidth = 2; line(this.hover); dots(this.hover, 5) }
     }
   }
-  crosses(x, left, top, side) {
+  crosses(x, left, top, side, tall) {
     // Measuring crosses, after the glass plates in the Apollo surface cameras.
     x.save(); x.strokeStyle = 'rgba(242,238,230,.62)'; x.lineWidth = 1
     for (let r = 1; r <= 5; r++) for (let c = 1; c <= 5; c++) {
-      const u = left+side*c/6, v = top+side*r/6, a = c === 3 && r === 3 ? 8 : 4
+      const u = left+side*c/6, v = top+tall*r/6, a = c === 3 && r === 3 ? 8 : 4
       x.beginPath(); x.moveTo(u-a, v); x.lineTo(u+a, v); x.moveTo(u, v-a); x.lineTo(u, v+a); x.stroke()
     }
     x.restore()

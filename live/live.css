@@ -1,0 +1,16 @@
+#status{font-size:17px;color:var(--sun)}
+select{font:inherit;color:inherit;background:var(--ground);border:1px solid var(--line);border-radius:3px;min-height:40px;padding:0 10px;max-width:340px}
+label{color:var(--dust)}
+#eyes h2{font-size:16px;margin:0;padding:10px 24px 8px;display:flex;justify-content:space-between}
+#eyes h2 output{font-weight:400;color:var(--dust)}
+#pair,#flow{display:block;width:100%;flex:none;background:#000}
+#pair{cursor:crosshair}
+#eyes h2,#caption,#numbers{flex:none}
+#caption{min-height:0;margin:6px 24px 0;font-size:14px;color:var(--dust)}
+#numbers{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:0 28px;padding:6px 24px 14px;font-size:14px;align-items:start}
+table{margin:0}
+th,td{padding:4px 0;font-size:14px}
+#facts{margin:0;display:grid;grid-template-columns:auto 1fr;gap:5px 12px;padding-top:4px}
+#facts dd{justify-content:flex-end;font-size:14px;text-align:right}
+#now{align-self:center}
+footer{grid-template-columns:auto minmax(0,1fr);padding-right:24px}

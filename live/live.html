@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live</title>
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="live.css">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
+</head>
+<body>
+<header>
+  <h1 id="title">Live</h1>
+  <p id="status" role="status">Looking for runs</p>
+  <label for="runs">Run</label>
+  <select id="runs"></select>
+</header>
+
+<main>
+  <section id="world" aria-label="3D map being built">
+    <canvas id="scene" tabindex="0" aria-label="3D map. Drag to orbit, scroll to zoom."></canvas>
+    <div id="off">
+      <strong><output id="error">0.00</output><small id="unit">m off</small></strong>
+      <span>after <output id="distance">0</output> m driven</span>
+    </div>
+    <ul id="key">
+      <li class="est">Estimate</li>
+      <li class="ref">True path</li>
+      <li class="gap">Error between them</li>
+    </ul>
+    <div id="views" role="group" aria-label="Map camera">
+      <button type="button" data-view="follow" aria-pressed="true">Follow</button>
+      <button type="button" data-view="above" aria-pressed="false">From above</button>
+      <button type="button" data-view="free" aria-pressed="false">Free</button>
+    </div>
+    <p id="loading" role="status">Waiting for a run. This page starts by itself.</p>
+  </section>
+
+  <section id="eyes" aria-label="Matches and numbers">
+    <h2>Left and right matches <output id="stereo-count"></output></h2>
+    <canvas id="pair" aria-label="Left and right photos with stereo matches"></canvas>
+    <p id="caption"></p>
+    <h2>Motion since the last frame <output id="flow-count"></output></h2>
+    <canvas id="flow" aria-label="Photo with matches from the last frame"></canvas>
+    <div id="numbers">
+    <table>
+      <thead><tr><th></th><th scope="col">Estimate</th><th scope="col">Error</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Moved</th><td id="move"></td><td id="move-error"></td></tr>
+        <tr><th scope="row">Turned</th><td id="turn"></td><td id="turn-error"></td></tr>
+        <tr><th scope="row">Heading so far</th><td></td><td id="heading-error"></td></tr>
+      </tbody>
+    </table>
+    <dl id="facts"></dl>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <button id="now" type="button" aria-pressed="true">Newest</button>
+  <div id="track">
+    <canvas id="chart" aria-hidden="true"></canvas>
+    <input id="seek" type="range" min="0" max="0" value="0" step="1" aria-label="Frame">
+    <div id="tip" hidden></div>
+  </div>
+</footer>
+<script type="module" src="live.js"></script>
+</body>
+</html>

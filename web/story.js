@@ -71,6 +71,46 @@ const near = (el, job) => new IntersectionObserver((seen, watch) => {
   }
 }
 
+/* ---------- The 3D map, building itself while it is on screen ---------- */
+near($('scene'), async () => {
+  try {
+    const [{World}] = await Promise.all([import('./world.js'), source.open(), document.fonts.load('600 60px Schola')])
+    const world = new World($('scene'), {frames, map: source.map, embed: true})
+    let i = -1, clock = 0, last, playing = !still, visible = false, busy = false
+    const show = async n => {
+      i = n
+      const f = frames[i]
+      world.show(i)
+      $('error').textContent = f.err.toFixed(2)
+      $('distance').textContent = f.d.toFixed(0)
+      busy = true
+      try {
+        const {left} = await source.frame(i)
+        if (n === i) world.photoFrom(left)
+        for (let k = 1; k <= 6; k++) if (i+k < frames.length) source.frame(i+k).catch(() => {})
+      } catch {} finally { busy = false } // the map still moves if one photo is missing
+    }
+    const button = () => { $('tour').textContent = playing ? 'Pause' : 'Play' }
+    $('tour').addEventListener('click', () => { playing = !playing; button() })
+    $('views').addEventListener('click', e => { if (e.target.dataset.view) world.setView(e.target.dataset.view) })
+    new IntersectionObserver(s => { visible = s.at(-1).isIntersecting }).observe($('scene'))
+    button()
+    await show(still ? 640 : 40)
+    $('loading').classList.add('done')
+    const tick = now => {
+      const dt = Math.min(.1, (now-(last ?? now))/1000)
+      last = now
+      if (visible) {
+        if (playing) clock += dt*14
+        if (clock >= 1 && !busy) { show(i+1 < frames.length ? i+1 : 40); clock = 0 }
+        world.draw(dt)
+      }
+      requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+  } catch (e) { $('loading').textContent = 'The map could not be loaded. '+e.message; throw e }
+})
+
 /* ---------- The first three steps ---------- */
 const say = id => text => { $(id).textContent = text }
 async function photo(id, frame, options) {

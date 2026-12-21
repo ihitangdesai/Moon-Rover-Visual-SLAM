@@ -15,21 +15,10 @@ from scipy.spatial.transform import Rotation
 
 from tools.lunar_score import angle, load, published_mount, reference
 from tools.lunar_run import ROOT
+from tools.viewdata import VIEW, fresh, pack
 
-SIZE, FEATURES, MATCHES = 640, 1400, 420
+SIZE = 640
 HERO = range(290, 362)  # full-size photos for the opening
-# Body axes (forward, right, down) to screen axes (right, up, back).
-VIEW = np.array([[0, 1, 0], [0, 0, -1], [-1, 0, 0.]])
-
-
-def thin(points, count, cell):
-    """Spread the choice over the image: one per cell first, then fill at random."""
-    order = np.random.default_rng(0).permutation(len(points))
-    _, first = np.unique((points[order, :2]//cell).astype(int), axis=0, return_index=True)
-    chosen = order[np.sort(first)]
-    if len(chosen) > count:
-        chosen = np.random.default_rng(1).choice(chosen, count, replace=False)
-    return chosen
 
 
 def frame(job):
@@ -41,22 +30,9 @@ def frame(job):
                    [cv.IMWRITE_WEBP_QUALITY, 66])
     with np.load(run/'frames'/f'{i:04}.npz') as z:
         z = {k: z[k] for k in z.files}
-    left, right = (z[k][thin(z[k], FEATURES, 14)] for k in ('left', 'right'))
-    s, xyz = z['stereo'], z['xyz_m']
-    row = np.abs(s[:, 1]-s[:, 3]) < 1.5
-    s, xyz = s[row], xyz[row]
-    pick = thin(s, MATCHES, 34)
-    t = z['motion'][z['inlier']] if 'motion' in z else np.zeros((0, 4), np.float32)
-    flow = t[thin(t, MATCHES, 34)] if len(t) else t
-    blocks = [left, right, np.c_[s[pick], xyz[pick]], flow]
-    head = np.array([len(b) for b in blocks], '<u4')
-    (out/'frames'/f'{i:04}.bin').write_bytes(head.tobytes()+b''.join(b.astype('<f4').tobytes() for b in blocks))
-    # Candidate map points: tight stereo row agreement, within 45 m.
-    near = (np.abs(s[:, 1]-s[:, 3]) < .75) & (xyz[:, 2] < 45)
-    uv = np.clip(s[near, :2].round().astype(int), 0, 1023)
-    # Features sit on the brightest and darkest specks, so shade by the ground around them.
-    shade = cv.GaussianBlur(pair[0], (0, 0), 5)[uv[:, 1], uv[:, 0]]
-    return xyz[near], shade
+    data, xyz, shade = pack(z, pair[0])
+    (out/'frames'/f'{i:04}.bin').write_bytes(data)
+    return xyz, shade
 
 
 def main(run, out):
@@ -82,14 +58,9 @@ def main(run, out):
     with ProcessPoolExecutor(14) as pool:
         for i, (xyz, shade) in enumerate(pool.map(frame, [(run, out, i, n) for i, n in enumerate(names)], chunksize=4)):
             world = (xyz @ poses[i][:3, :3].T+poses[i][:3, 3]) @ turn.T
-            # Fine spacing near the rover, coarse for distant terrain. First sighting wins.
-            size = np.where(xyz[:, 2] < 6, .03, np.where(xyz[:, 2] < 14, .09, .4))
-            keys = np.c_[(world/size[:, None]).round().astype(int), (size*1000).astype(int)]
-            for key, p, c in zip(map(tuple, keys.tolist()), world, shade):
-                if key not in seen:
-                    seen.add(key)
-                    position.append(p)
-                    shades.append(c)
+            keep = fresh(xyz, world, seen)  # first sighting wins
+            position.extend(world[keep])
+            shades.extend(shade[keep])
             ends.append(len(position))
     P = np.array(position)
     low, span = P.min(0), float(np.ptp(P, axis=0).max())

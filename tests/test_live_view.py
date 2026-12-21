@@ -1,0 +1,94 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+import numpy as np
+
+from tools import live_view
+from tools.live_view import LiveView, Sessions, true_path
+
+
+def step(x):
+    T = np.eye(4)
+    T[2, 3] = x
+    return T
+
+
+class LiveViewTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+
+    def record(self, increments, broken=False):
+        """Drive the recorder with a fake pipeline. An increment of None is a loss."""
+        import cv2 as cv
+        keys = [cv.KeyPoint(100., 50., 1.), cv.KeyPoint(60., 40., 1.)]
+        now = dict(features=((keys, None), (keys, None)), points=([np.array([0., 0., 5000.])], [(0, 0)]))
+        view = LiveView(SimpleNamespace(previous=None if broken else now), {}, 'Test_1', 0, len(increments),
+                        (200, 100), 100., .3, root=self.root, show=False)
+        images = [np.full((100, 200), 90, np.uint8)]*2
+        for i, T in enumerate([np.eye(4), *increments]):
+            state = 'INITIAL' if i == 0 else 'LOST' if T is None else 'TRACKING'
+            view.frame(SimpleNamespace(frame_id=i, timestamp_ns=i, state=state, reason=None, method=None,
+                                       increment=None if i == 0 else T, inliers=9, residual_px=.5, latency_s=.1,
+                                       stages={}), images)
+        view.close()
+        return view
+
+    def read(self, truth):
+        with mock.patch.object(live_view, 'true_path', return_value=truth):
+            sessions = Sessions(self.root)
+            name = sessions.names()[0]
+            return sessions, name, sessions.status(name, 0)
+
+    def test_error_against_truth_and_growth(self):
+        self.record([step(1), step(1)])
+        sessions, name, all_rows = self.read((None, np.array([step(5), step(6.1), step(7.2)])))
+        np.testing.assert_allclose([r['err'] for r in all_rows['rows']], [0, .1, .2], atol=1e-9)
+        np.testing.assert_allclose([r['moveErr'] for r in all_rows['rows'][1:]], .1, atol=1e-9)
+        self.assertEqual(all_rows['state'], 'finished')
+        self.assertEqual(len(sessions.status(name, 2)['rows']), 1)
+        self.assertIsNone(sessions.status('../secret', 0))
+        cloud = (self.root/name/'map/0000.bin').read_bytes()
+        self.assertEqual(len(cloud), 13)
+        np.testing.assert_allclose(np.frombuffer(cloud[:12], '<f4'), [0, 0, 5])
+
+    def test_no_error_is_claimed_after_a_loss(self):
+        self.record([step(1), None, step(1)])
+        _, _, s = self.read((None, np.array([step(0), step(1), step(2), step(3)])))
+        self.assertEqual(s['lost'], 2)
+        self.assertEqual([r['err'] is None for r in s['rows']], [False, False, True, True])
+        self.assertAlmostEqual(s['rows'][3]['moveErr'], 0)
+
+    def test_without_truth(self):
+        self.record([step(1)])
+        s = self.read(None)[2]
+        self.assertIsNone(s['rows'][1]['err'])
+        self.assertAlmostEqual(s['rows'][1]['d'], 1)
+
+    def test_display_fault_never_reaches_the_pipeline(self):
+        with mock.patch('sys.stderr'):
+            self.assertFalse(self.record([step(1)], broken=True).ok)
+
+    def test_half_written_line_waits(self):
+        view = self.record([step(1)])
+        log = view.folder/'log.jsonl'
+        data = log.read_bytes()
+        log.write_bytes(data[:-40])
+        sessions, name, s = self.read(None)
+        before = len(s['rows'])
+        log.write_bytes(data)
+        s = sessions.status(name, 0)
+        self.assertEqual((before, len(s["rows"]), s["state"]), (1, 2, 'finished'))
+
+    def test_held_out_sequence_is_refused(self):
+        with self.assertRaises(ValueError):
+            true_path('KITTI_10')
+
+
+if __name__ == '__main__':
+    unittest.main()

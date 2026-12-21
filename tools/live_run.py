@@ -1,0 +1,53 @@
+"""Run the pipeline on part of a sequence and watch it live.
+
+  python -m tools.live_run Moon_1 0 200
+  python -m tools.live_run KITTI_04 0 40
+
+Saves nothing but the live recording. Never opens a true path. KITTI 10 is held out and refused.
+"""
+import sys
+
+import cv2 as cv
+
+from tools.kitti_dataset import KittiDataset
+from tools.live_view import KITTI, LUSNAR, LiveView
+from tools.lunar_run import LEFT, RIGHT
+from tools.stream_replay import quiet
+from tools.viewdata import watch
+from visual_slam.streaming import StreamingStereoVO
+
+
+def main(name, first, last):
+    first, last = int(first), int(last)
+    if name.startswith('KITTI_'):
+        if name[6:] == '10':
+            raise SystemExit('KITTI 10 is held out')
+        d = KittiDataset(KITTI, name[6:])
+        cameras, pitch = (d.left_camera, d.right_camera), 0.
+        focal, baseline = float(d.P[0][0, 0]), float(d.right_camera['C'][0])/1000
+        frames = [(f.timestamp_ns, (f.left, f.right)) for f in map(d.frame, range(first, last+1))]
+    else:
+        root = LUSNAR/name
+        cameras, pitch, focal, baseline = (LEFT, RIGHT), 20., 610.17784, .31
+        names = sorted(p.name for p in (root/'image0/color').glob('*.png'))[first:last+1]
+        frames = [(int(n[:-4]), [root/k/'color'/n for k in ('image0', 'image1')]) for n in names]
+    if len(frames) != last-first+1:
+        raise SystemExit(f'{name} does not have frames {first} to {last}')
+    cv.setNumThreads(1)
+    vo = quiet(StreamingStereoVO, *cameras, workers=16, output_dir='/tmp/claude-1000/live_vo',
+               triangulation_backend='manual')
+    seen, live = watch(vo.core), None
+    for i, (stamp, files) in enumerate(frames, first):
+        seen.clear()
+        images = [cv.imread(str(f), cv.IMREAD_GRAYSCALE) for f in files]
+        live = live or LiveView(vo, seen, name, first, last, images[0].shape[1::-1], focal, baseline, pitch)
+        e = quiet(vo.push, i, stamp, *images)
+        live.frame(e, images)
+        print(f'\r{name} frame {i}: {e.state}, {e.latency_s:.2f} s', end='', flush=True)
+    live.close()
+    vo.close()
+    print(f'\nSaved to {live.folder}')
+
+
+if __name__ == '__main__':
+    main(*sys.argv[1:])
