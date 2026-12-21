@@ -28,7 +28,7 @@ explicit loss. It runs the reference estimator in `visual_slam/slam_core.py` wit
 
 ## Known limits
 - Errors add up. Nothing corrects the path over long distances yet.
-- PnP treats the 3D points as exact and equally good, though far points are much less certain ([Phase 5A](../PHASE5A_REPORT.md)).
+- PnP treats the 3D points as exact and equally good, though far points are much less certain (Phase 5A).
 - The stereo row limit is loose. Correct matches lie on the same row, yet 2.3% of matches in 28 sampled Moon_1 frames were more than 1.5 px
   off. PnP ignores many bad points, but this has not been tested as a drift source.
 - Inlier count and pixel error are not a calibrated confidence.

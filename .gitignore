@@ -41,3 +41,9 @@ verification_results/*.png
 # OS
 .DS_Store
 Thumbs.db
+
+# Experiment plans and reports are kept locally
+/*.md
+!/CHANGELOG.md
+!/CONTRIBUTING.md
+!/README.md

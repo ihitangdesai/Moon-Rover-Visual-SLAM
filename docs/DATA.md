@@ -14,11 +14,11 @@ KITTI is published under a non-commercial licence, so check its terms before sho
 - **LuSNAR:** 1024 x 1024, focal length 610.17784 px, centre (512, 512), baseline .31 m, no distortion.
 - **Camera axes:** x right, y down, z forward. **LuSNAR body axes:** x forward, y right, z down. Quaternions are w, x, y, z.
 - **Published camera mount:** (1, -.155, -1.5) m on the body, pitched 20 degrees down. Consistent with Moon_1, though its height is untested.
-- **Increments** map the current camera into the previous one and multiply on the right. Details: [frame contract](../PHASE3B_FRAME_CONTRACT.md).
+- **Increments** map the current camera into the previous one and multiply on the right. Details: frame contract.
 - Inside the estimator, 3D points are in millimetres and poses in metres.
 
 ## Known problems
-- Moon_1 `gt.txt` disagrees with the photos in frames 117-130 ([report](../ROTATION_DRIFT_REPORT.md)).
+- Moon_1 `gt.txt` disagrees with the photos in frames 117-130 (report).
 - The E: drive has had one recorded read error and a recovered-files folder. Keep a second copy of anything important.
 
 ## Stored results

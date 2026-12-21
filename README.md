@@ -20,7 +20,7 @@ On 261 m of simulated Moon (LuSNAR, sequence Moon_1):
 
 This is one sequence and one random seed. The true path is used only for scoring, never by the estimator, and the
 estimate is not stretched or fitted to it. Most of the remaining error is in height, which is what the current step
-targets. [Conditions and limits](LUNAR_BASELINE_REPORT.md)
+targets.
 
 ## How it works
 
@@ -44,7 +44,7 @@ speed last. [Full architecture](docs/ARCHITECTURE.md)
 | Motion from two cameras (stereo visual odometry) | ✅ Working |
 | 3D map for display | ✅ Working |
 | Reducing a small, steady tilt error | 🔬 In progress |
-| Refinement of path and map (bundle adjustment) | ⚠️ Built, but off: it [made position worse](KITTI_FINAL_BA_AUDIT.md) |
+| Refinement of path and map (bundle adjustment) | ⚠️ Built, but off: it made position worse |
 | Loop closure: recognising a place and correcting the path | ⬜ Not working yet |
 | Finding itself again after getting lost | ⬜ Planned |
 | Real time | ⬜ Planned last. Now about 1.5 to 2 s per frame on a laptop |
@@ -57,7 +57,7 @@ Until loop closure works, this is visual odometry with a map, not complete SLAM.
 - **Failures stay in.** The [experiment list](docs/EXPERIMENTS.md) includes what did not work, and why.
 - **One dataset is locked away.** KITTI sequence 10 is untouched until the final test.
 - **The answer key is checked too.** In one stretch of Moon_1 the supplied true path
-  [disagrees with the photos](ROTATION_DRIFT_REPORT.md).
+  disagrees with the photos.
 
 ## Run it
 
@@ -83,7 +83,6 @@ The datasets are not included. [Which ones, and where they go](docs/DATA.md)
 | `tests/` | Automated tests |
 | `web/`, `live/` | Project site, and the live view of a running pipeline |
 | `docs/` | [Architecture, decisions, roadmap, experiments and data](docs/README.md) |
-| `*_PLAN.md`, `*_REPORT.md` | Each experiment's plan and result |
 
 ## Contact
 
