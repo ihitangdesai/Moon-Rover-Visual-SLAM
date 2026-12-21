@@ -3,6 +3,7 @@
 Newest first. Git history has the detail.
 
 ## 2026-12-21
+- **README:** rewritten for visitors, with the baseline path drawn by `tools/readme_figure.py`.
 - **Memory guard:** parallel runs start only if they fit in memory, after an overloaded run was lost when Linux restarted.
 - **Docs:** architecture, decisions, roadmap, experiment index, data guide, and a test that keeps them linked.
 - **Step 2a:** traced the Moon_1 rotation error to two causes. Added a four-source comparison tool.
