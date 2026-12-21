@@ -1,0 +1,73 @@
+html{height:auto;scroll-behavior:smooth;scroll-padding-top:56px}
+.story{display:block;overflow:visible;overflow-x:clip;font-size:18px;line-height:1.6;--lit:#c6c2ba;--ink:#11100e}
+.story section{padding:clamp(64px,9vw,136px) max(5vw,20px)}
+.story h1,.story h2,.story h3{font-weight:700;letter-spacing:-.015em;text-wrap:balance;margin:0}
+.story h1{font-size:clamp(40px,6.2vw,92px);line-height:1.04;white-space:normal;max-width:15ch}
+.story h2{font-size:clamp(31px,4.1vw,60px);line-height:1.1;max-width:20ch}
+.story h3{font-size:clamp(25px,2.4vw,35px);line-height:1.18}
+.story p{margin:0 0 1em;max-width:60ch}
+.story a{color:inherit;text-underline-offset:4px}
+.button{display:inline-block;background:var(--sun);color:var(--sky)!important;padding:11px 22px;border-radius:3px;text-decoration:none;min-height:48px}
+.button:hover{background:#fff}
+
+nav{position:sticky;top:0;z-index:5;display:flex;gap:26px;padding:0 max(5vw,20px);background:#161616;overflow-x:auto}
+nav a{text-decoration:none;padding:12px 0;white-space:nowrap;font-size:16px}
+nav a:first-child{margin-right:auto;font-weight:700}
+nav a:hover{text-decoration:underline}
+
+/* The photos' own sky colour, so the page and the picture are one. */
+#top{position:relative;height:calc(100svh - 50px);min-height:600px;max-height:1200px;padding-top:clamp(28px,5vh,64px);background:#161616;overflow:hidden}
+#hero{position:absolute;inset:0;width:100%;height:100%}
+#top div{position:relative}
+/* The hill is on the left of the photo, so the words take the open sky on the right. */
+@media(min-width:901px){#top div{margin-left:47%}#top h1{font-size:min(5.6vw,11svh,104px)}}
+#top p{font-size:clamp(19px,1.6vw,25px);line-height:1.4;margin-top:18px;max-width:34ch}
+#top .go{font-size:18px;max-width:none;display:flex;flex-wrap:wrap;gap:10px 24px;align-items:center}
+#top .go a:not(.button){text-shadow:0 0 8px #000}
+
+#why{display:grid;grid-template-columns:1fr 1fr;gap:clamp(28px,6vw,100px);font-size:20px}
+
+#how{background:var(--ground)}
+#how article{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);gap:clamp(24px,4vw,68px);align-items:center;margin-top:clamp(48px,7vw,104px)}
+#how h3{margin-bottom:16px}
+.see canvas{display:block;width:100%;background:#000}
+.say{border-top:1px solid var(--line);padding-top:12px;min-height:5.2em;color:var(--sun)}
+#eyes2{cursor:crosshair;touch-action:pan-y}
+summary{cursor:pointer;color:var(--dust);min-height:44px;line-height:44px}
+details p{font-size:16px;color:var(--dust)}
+label{display:block;font-weight:700}
+#drive{width:100%;height:44px;accent-color:var(--est)}
+
+/* The Moon's lit side. */
+#result,#contact{background:var(--lit);color:var(--ink)}
+#result h2{max-width:17ch;font-size:clamp(36px,6vw,88px)}
+#result .button,#contact .button{background:var(--ink);color:var(--lit)!important}
+#result :focus-visible,#contact :focus-visible{outline-color:var(--ink)}
+figure{margin:clamp(32px,5vw,64px) 0}
+#bar{height:26px;background:var(--ink)}
+#bar i{display:block;height:100%;width:1.506%;margin-left:auto;background:var(--gap)}
+figcaption{display:flex;justify-content:space-between;gap:16px;padding-top:8px}
+figcaption span:last-child{text-align:right;font-weight:700}
+
+#hard{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:36px clamp(28px,4vw,64px)}
+#hard h2{grid-column:1/-1;margin-bottom:12px}
+#hard h3{margin-bottom:12px}
+
+#next{background:var(--ground)}
+#next table{width:100%;margin:clamp(28px,4vw,56px) 0 0;font-size:19px}
+#next th{color:var(--sun);padding:16px 24px 16px 0;width:58%}
+#next td{text-align:left;padding:16px 0;font-size:inherit;color:var(--dust)}
+
+#contact h2{max-width:19ch;margin-bottom:26px}
+#contact ul{list-style:none;padding:0;margin:32px 0 48px;display:flex;flex-wrap:wrap;gap:12px 40px;font-size:clamp(20px,2vw,28px);font-weight:700}
+small{font-size:15px;display:block}
+
+@media(max-width:900px){
+  .story{font-size:17px}
+  nav{gap:18px}
+  nav a:nth-child(2),nav a:nth-child(3){display:none}
+  #why,#how article,#hard{grid-template-columns:minmax(0,1fr)}
+  #why{font-size:18px}
+  .see{margin-inline:calc(-1*max(5vw,20px))}
+  .say{min-height:0}
+}

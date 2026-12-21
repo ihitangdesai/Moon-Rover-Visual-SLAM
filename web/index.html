@@ -3,82 +3,153 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Lunar rover replay</title>
+<title>Moon rover navigation by Hitang Desai</title>
+<meta name="description" content="How a rover can find its way across the Moon using only two cameras. A project by Hitang Desai.">
 <link rel="stylesheet" href="site.css">
-<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
+<link rel="stylesheet" href="story.css">
 </head>
-<body>
-<header>
-  <h1>Visual SLAM for moon rovers</h1>
-  <p>A rover finds its way across 261 m of simulated Moon using two cameras.</p>
-  <button id="about-open" type="button">About this run</button>
-</header>
+<body class="story">
+<nav>
+  <a href="#top">Hitang Desai</a>
+  <a href="#how">How it works</a>
+  <a href="#result">Result</a>
+  <a href="#contact">Contact</a>
+</nav>
 
-<main>
-  <section id="world" aria-label="3D map of the drive">
-    <canvas id="scene" tabindex="0" aria-label="3D map. Drag to orbit, scroll to zoom."></canvas>
-    <div id="off" aria-live="off">
-      <strong><output id="error">0.00</output><small>m off</small></strong>
-      <span>after <output id="distance">0</output> m driven</span>
-    </div>
-    <ul id="key">
-      <li class="est">Rover's estimate</li>
-      <li class="ref">True path</li>
-      <li class="gap">Error between them</li>
-    </ul>
-    <div id="views" role="group" aria-label="Map camera">
-      <button type="button" data-view="follow" aria-pressed="true">Follow</button>
-      <button type="button" data-view="above" aria-pressed="false">From above</button>
-      <button type="button" data-view="free" aria-pressed="false">Free</button>
-    </div>
-    <p id="loading" role="status">Loading the map</p>
-  </section>
-
-  <section id="eyes" aria-label="What the rover sees">
-    <div id="modes" role="group" aria-label="Camera overlay">
-      <button type="button" data-mode="features" aria-pressed="false">Features</button>
-      <button type="button" data-mode="stereo" aria-pressed="true">Left to right</button>
-      <button type="button" data-mode="flow" aria-pressed="false">Frame to frame</button>
-    </div>
-    <canvas id="photo" aria-label="Rover camera view with overlay"></canvas>
-    <p id="caption"></p>
-    <dl id="funnel"></dl>
-    <table>
-      <caption>Movement since the previous frame</caption>
-      <thead><tr><th></th><th scope="col">Estimate</th><th scope="col">Error</th></tr></thead>
-      <tbody>
-        <tr><th scope="row">Moved</th><td id="move"></td><td id="move-error"></td></tr>
-        <tr><th scope="row">Turned</th><td id="turn"></td><td id="turn-error"></td></tr>
-      </tbody>
-    </table>
-  </section>
-</main>
-
-<footer>
-  <button id="play" type="button" aria-label="Play">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path id="play-icon" d="M7 4l13 8-13 8z"/></svg>
-  </button>
-  <div id="track">
-    <canvas id="chart" aria-hidden="true"></canvas>
-    <input id="seek" type="range" min="0" max="1093" value="0" step="1" aria-label="Frame">
-    <div id="tip" hidden></div>
+<section id="top">
+  <canvas id="hero" role="img" aria-label="Driving across a simulated Moon. Orange streaks mark the landmarks the rover is following."></canvas>
+  <div>
+    <h1>Finding the way on the Moon, with no GPS</h1>
+    <p>I built software that lets a rover work out where it is just by looking around.</p>
+    <p class="go"><a class="button" href="replay.html">Watch the full drive</a> <a href="#how">See how it works</a></p>
   </div>
-  <button id="speed" type="button" aria-label="Playback speed">1x</button>
-</footer>
+</section>
 
-<dialog id="about">
-  <h2>About this run</h2>
-  <p>The images are <b>simulated</b>, from Moon_1 in the public LuSNAR dataset (MIT licence). The rover's path is
-  estimated from the stereo images alone. The true path is used only afterwards, to measure error.</p>
-  <p>All 1,094 frames were tracked. The estimate ends 3.93 m from the truth after 261 m, or 1.5%. This is one run on
-  one sequence. Position error uses the dataset's published camera mount.</p>
-  <p>This is a recording. The pipeline currently takes about 2 seconds per frame, so it does not yet run in real time.
-  Loop closure is in development and is not part of this run.</p>
-  <p>The map holds <span id="points"></span> measured points, thinned for display and shaded by the pixel each came from. Camera overlays
-  show a sample of the features and matches. The counts beside them are the full numbers.</p>
-  <p><b>Keys:</b> space plays, arrows step one frame, shift with arrows steps ten.</p>
-  <form method="dialog"><button>Close</button></form>
-</dialog>
-<script type="module" src="replay.js"></script>
+<section id="why">
+  <h2>Your phone asks satellites where it is. A moon rover can't.</h2>
+  <div>
+    <p>There is no satellite navigation service on the Moon yet. Counting wheel turns isn't enough either, because wheels
+    slip in the dust.</p>
+    <p>But a rover has cameras. So it can do what you do in an unfamiliar town: pick out landmarks, notice how they shift as
+    you walk, and build up a map in your head.</p>
+    <p>Engineers call this <b>visual SLAM</b>, short for simultaneous localisation and mapping. In plain words:
+    <em>work out where you are while drawing the map.</em></p>
+  </div>
+</section>
+
+<section id="how">
+  <h2>How it works, in four steps</h2>
+
+  <article>
+    <div class="see"><canvas id="look" role="img" aria-label="Lunar photo with orange dots on the landmarks found"></canvas></div>
+    <div>
+      <h3>Look for landmarks</h3>
+      <p>To you, this is grey ground. To the rover, every orange dot is a spot distinctive enough to recognise again: the edge
+      of a rock, the rim of a small crater, the corner of a shadow.</p>
+      <p class="say" id="look-say"></p>
+      <details><summary>For engineers</summary><p>ASIFT: SIFT features over 21 simulated viewpoints per image, matched with
+      FLANN and a ratio test. Slow, but it holds up on repetitive ground under low sun.</p></details>
+    </div>
+  </article>
+
+  <article>
+    <div class="see"><canvas id="eyes2" role="img" aria-label="Left and right camera photos with matching landmarks joined"></canvas></div>
+    <div>
+      <h3>Use two eyes to judge distance</h3>
+      <p>Hold a finger near your face and blink one eye, then the other. Your finger jumps, while the wall behind it barely
+      moves. The rover's two cameras use the same trick.</p>
+      <p><b>Try it:</b> move across the photos. Close ground shifts a lot, and distant rocks hardly at all.</p>
+      <p class="say" id="eyes-say" aria-live="polite"></p>
+      <details><summary>For engineers</summary><p>Stereo triangulation with a 0.31 m baseline and 610 px focal length.
+      Depth error grows with the square of distance, so far points constrain rotation much better than position.</p></details>
+    </div>
+  </article>
+
+  <article>
+    <div class="see"><canvas id="step" role="img" aria-label="Lunar photo with streaks showing how landmarks moved"></canvas></div>
+    <div>
+      <h3>Move a little, then look again</h3>
+      <p>From a moving car, the roadside rushes past while the hills stay put. From those shifts alone, the rover can tell how
+      far it moved and which way it turned.</p>
+      <p><button class="button" id="blink" type="button" aria-pressed="false">Show the photo before</button></p>
+      <p class="say" id="step-say"></p>
+      <details><summary>For engineers</summary><p>Rigid 3D consensus rejects bad matches, then PnP with RANSAC solves the
+      camera motion from 3D points in one frame to pixels in the next.</p></details>
+    </div>
+  </article>
+
+  <article>
+    <div class="see"><canvas id="map" role="img" aria-label="Estimated and true paths, seen from above and from the side, to scale"></canvas></div>
+    <div>
+      <h3>Add up every small move</h3>
+      <p>Repeat that 1,093 times and the small moves join into a path. Each one carries a tiny error, and the errors add up,
+      like walking with your eyes closed. Keeping that drift small is the whole challenge.</p>
+      <label for="drive">Drive the rover</label>
+      <input id="drive" type="range" min="0" max="1093" value="1093">
+      <p class="say" id="map-say"></p>
+      <details><summary>For engineers</summary><p>Frame-to-frame visual odometry composed in SE(3). This run uses no bundle
+      adjustment and no loop closure. Average position error (ATE RMSE) is 1.63 m and final orientation error 3.23°.</p></details>
+    </div>
+  </article>
+</section>
+
+<section id="result">
+  <h2>It drove 261 metres and ended 3.93 metres off</h2>
+  <figure>
+    <div id="bar"><i></i></div>
+    <figcaption><span>261 m driven</span><span>3.93 m off, drawn to scale</span></figcaption>
+  </figure>
+  <p>That's like walking the length of two and a half football pitches and finishing about one car length from where you thought
+  you were. It never lost track of its position in 1,094 pairs of photos.</p>
+  <p>This is one drive on a simulated Moon, from the public LuSNAR dataset. The rover never saw the true path. I used it only
+  afterwards, to mark the result.</p>
+  <p><a class="button" href="replay.html">Explore the full drive</a></p>
+</section>
+
+<section id="hard">
+  <h2>What made it hard</h2>
+  <article>
+    <h3>Everything looks the same</h3>
+    <p>Faster methods kept mixing up one patch of grey ground with another. I chose a slower one that gets it right, because a
+    quick wrong answer is worse than no answer.</p>
+  </article>
+  <article>
+    <h3>A better score that made things worse</h3>
+    <p>A popular refinement step made the map fit the photos more closely. On a short test with real road data, it also pushed the
+    position further from the truth, from 0.50 m average error to 0.69 m. I left it out.</p>
+  </article>
+  <article>
+    <h3>Looking sure while being wrong</h3>
+    <p>On one short stretch the rover's measurements disagreed with the true motion, yet all its own checks looked normal.
+    Teaching it to know when to doubt itself is one of my next steps.</p>
+  </article>
+</section>
+
+<section id="next">
+  <h2>What works, and what comes next</h2>
+  <table>
+    <tbody>
+      <tr><th scope="row">Follow its position from photos</th><td>Working</td></tr>
+      <tr><th scope="row">Build a 3D map of the ground</th><td>Working, being refined</td></tr>
+      <tr><th scope="row">Recognise a place it has visited, and correct its path</th><td>In development</td></tr>
+      <tr><th scope="row">Recover after losing its way</th><td>Planned</td></tr>
+      <tr><th scope="row">Keep up in real time</th><td>Planned. Not fast enough yet</td></tr>
+      <tr><th scope="row">Drive a real rover on Earth</th><td>Planned</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="contact">
+  <h2>I'm Hitang Desai, and I'm looking for my next role</h2>
+  <p>I began this work as a research intern at ISRO, India's space agency. I enjoy hard problems where a robot has to
+  understand the world around it. If that sounds like your team, I'd love to talk.</p>
+  <ul>
+    <li><a href="mailto:hitangdesai@gmail.com">hitangdesai@gmail.com</a></li>
+    <li><a href="https://www.linkedin.com/in/hitang-ketankumar-desai-a85915144">LinkedIn</a></li>
+    <li><a href="https://github.com/ihitangdesai">GitHub</a></li>
+  </ul>
+  <small>Lunar images: LuSNAR dataset, MIT licence. This is a personal project page, not an ISRO publication.</small>
+</section>
+<script type="module" src="story.js"></script>
 </body>
 </html>

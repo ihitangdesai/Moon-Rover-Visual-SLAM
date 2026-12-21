@@ -17,6 +17,7 @@ from tools.lunar_score import angle, load, published_mount, reference
 from tools.lunar_run import ROOT
 
 SIZE, FEATURES, MATCHES = 640, 1400, 420
+HERO = range(290, 362)  # full-size photos for the opening
 # Body axes (forward, right, down) to screen axes (right, up, back).
 VIEW = np.array([[0, 1, 0], [0, 0, -1], [-1, 0, 0.]])
 
@@ -60,9 +61,12 @@ def frame(job):
 
 def main(run, out):
     run, out = Path(run), Path(out)
-    for k in ('images', 'frames'):
+    for k in ('images', 'frames', 'hero'):
         (out/k).mkdir(parents=True, exist_ok=True)
     names = sorted(p.name for p in (ROOT/'image0/color').glob('*.png'))
+    for i in HERO:
+        cv.imwrite(str(out/'hero'/f'{i:04}.webp'), cv.imread(str(ROOT/'image0/color'/names[i]), cv.IMREAD_GRAYSCALE),
+                   [cv.IMWRITE_WEBP_QUALITY, 68])
     rows, path = load(run), json.loads((run/'path.json').read_text())
     G, M = reference(rows), published_mount()
     B = np.linalg.inv(G[:-1]) @ G[1:]
