@@ -16,6 +16,7 @@
 ## Publishing
 - GitHub gets finished steps on `dev`. `main` is updated only when the roadmap is complete.
 - Local working branches are not uploaded.
+- Experiment plans and reports stay in local git. `tools/public_copy.py` removes them from the upload checkout.
 
 ## Long or parallel runs
 - Measure one part's peak memory first, then start all parts through `tools/run_parts.py`. It keeps 3 GB free.
