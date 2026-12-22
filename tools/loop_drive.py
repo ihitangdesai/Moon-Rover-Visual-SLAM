@@ -131,20 +131,22 @@ def paths(out, k, seed):
 
 
 class Matcher:
-    """Matches two keyframes of one drive, plain (S) or guided (G), from saved features."""
+    """Matches two keyframes, plain (S) or guided (G), from saved features. file(i) is the feature file of keyframe i."""
 
-    def __init__(self, out, d, seed, guided):
+    def __init__(self, file, seed, guided=False, shape=SIZE, most=10**9, **kwargs):
         from tools.loop_features import estimator
         from visual_slam.keyframe_vo import LIMIT
-        self.out, self.d, self.seed, self.guided, self.frames, self.saved = out, d, seed, guided, {}, {}
-        self.vo = estimator(2, seed=seed)
+        self.file, self.seed, self.guided, self.shape, self.most, self.frames, self.saved = file, seed, guided, shape, most, {}, {}
+        self.vo = estimator(2, seed=seed, **kwargs)
         self.vo.core.adaptive_params.params[LIMIT] = 30000.
 
     def frame(self, i):
         """Only what matching needs: the left features (guided: those with a 3D point) and right pixels of matched ones."""
         if i not in self.frames:
             from tools.loop_features import unpack
-            with np.load(feature_file(self.out, self.d['route'], self.d['photos'][i])) as z:
+            while len(self.frames) >= self.most:  # the oldest go first
+                del self.frames[next(iter(self.frames))]
+            with np.load(self.file(i)) as z:
                 m, p = z[f'm{self.seed}'], z[f'p{self.seed}']
                 rows = np.unique(m[:, 0]) if self.guided else np.arange(len(z['lk']))
                 at = np.full(len(z['lk']), -1)
@@ -152,7 +154,7 @@ class Matcher:
                 left = unpack(z['lk'][rows], z['lo'][rows]), z['ld'][rows]
                 right = unpack(z['rk'][m[:, 1]], z['ro'][m[:, 1]]), np.broadcast_to(np.uint8(0), (len(m), 128))
             pairs = list(zip(at[m[:, 0]].tolist(), range(len(m))))
-            blank = np.broadcast_to(np.uint8(0), SIZE)
+            blank = np.broadcast_to(np.uint8(0), self.shape)
             self.frames[i] = dict(images=(blank, blank), features=[left, right], matches=pairs, points=(list(p), pairs), X=p/1000,
                                   rows=at[m[:, 0]], small=left[1][at[m[:, 0]]])
         return self.frames[i]
@@ -225,7 +227,7 @@ def run(out, k, seed, arm, sizes=''):
     out, k, seed = Path(out), int(k), int(seed)
     cv.setNumThreads(1)
     d = json.loads((out/'drives.json').read_text())[k]
-    steps, true, matcher = windows(out, k, d, seed), truth(d), Matcher(out, d, seed, arm == 'G')
+    steps, true, matcher = windows(out, k, d, seed), truth(d), Matcher(lambda i: feature_file(out, d['route'], d['photos'][i]), seed, arm == 'G')
     points = ground(out, d, seed)
     file = out/'runs'/f'{arm}_{k}_{seed}.jsonl'
     file.parent.mkdir(exist_ok=True)

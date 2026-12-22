@@ -18,8 +18,8 @@ from tools.tilt_record import SEEDS
 from visual_slam.keyframe_vo import KeyframeStereoVO
 
 
-def estimator(workers=2, **kwargs):
-    return quiet(KeyframeStereoVO, LEFT, RIGHT, workers=workers, window=5, output_dir='/tmp/claude-1000/loop_vo',
+def estimator(workers=2, cameras=(LEFT, RIGHT), **kwargs):
+    return quiet(KeyframeStereoVO, *cameras, workers=workers, window=5, output_dir='/tmp/claude-1000/loop_vo',
                  triangulation_backend='manual', **kwargs)
 
 
