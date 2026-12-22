@@ -5,6 +5,7 @@ Newest first within each group. Short outcomes. The full reports are not in this
 ## Lunar, current pipeline
 | Study | Outcome |
 |---|---|
+| Local map | Running |
 | Leftover tilt | SIFT placed features up to .5 px off. Fixed, confirmed on Moon_3: ATE .87 to .58 m. A small tilt remains |
 | Pipeline integration | Same accuracy as offline on all 2689 steps, about 10% faster |
 | Better motion | Confirmed. End error 3.90 to 1.37 m on Moon_1, 2.90 to 1.19 m on Moon_2. Tilt not fully solved |
