@@ -5,7 +5,7 @@ Newest first within each group. Short outcomes. The full reports are not in this
 ## Lunar, current pipeline
 | Study | Outcome |
 |---|---|
-| Loop closure, in progress | Stage 0 passed narrowly: ground seen from the opposite side is recognised from 2 to 6 m, 23% against 20% needed. Further away the wrong tile wins. Stage 1, Moon out-and-back: a true loop in every run, end error 91% lower or better with .5 to 1 m of added drift, no false loop up to 2 m. Average error 1 cm worse on Moon_2, which fails that mark. Guided matching dropped. Stage 2, real roads: error 82% lower on KITTI 05 without a false loop, but KITTI 06 failed with 10 false loops of 1,367 |
+| Loop closure, in progress | Stage 0 passed narrowly: ground seen from the opposite side is recognised from 2 to 6 m, 23% against 20% needed. Further away the wrong tile wins. Stage 1, Moon out-and-back: a true loop in every run, end error 91% lower or better with .5 to 1 m of added drift, no false loop up to 2 m. Average error 1 cm worse on Moon_2, which fails that mark. Guided matching dropped. Stage 2, real roads: error 82% lower on KITTI 05 without a false loop, but KITTI 06 failed with 10 false loops of 1,367. When every loop needs two others that agree: 83% and 60% lower, no false loop |
 | Local map | **W adopted**, -27% on Moon_4. Linked motions failed: the simulated ground repeats every 4.12 m |
 | Leftover tilt | SIFT placed features up to .5 px off. Fixed, confirmed on Moon_3: ATE .87 to .58 m. A small tilt remains |
 | Pipeline integration | Same accuracy as offline on all 2689 steps, about 10% faster |
