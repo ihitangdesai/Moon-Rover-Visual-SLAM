@@ -20,6 +20,7 @@ class LoopDriveTests(unittest.TestCase):
             may = [p for p, a in zip(d['photos'], d['allowed']) if a]
             self.assertLessEqual(s[max(may)//5]-s[out[0]//5], 30)
             self.assertTrue(d['allowed'][-1])
+            self.assertTrue(all(d['features'][d['out']-3:]))
 
     def test_bend_and_limit(self):
         P = np.array([rover(1.25*k, 0, 0) for k in range(105)])

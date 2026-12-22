@@ -23,15 +23,16 @@ def guided_matches(source, target, here, there, radius, ratio=.8, block=256):
         part = np.flatnonzero(((b >= a[q].min(0)-radius) & (b <= a[q].max(0)+radius)).all(1))
         if len(part) < 2:
             continue
-        apart = ((a[q][:, None]-b[part])**2).sum(2) > radius**2
-        D = (d[q]**2).sum(1)[:, None]+size[part]-2*d[q] @ e[part].T
-        D[apart] = np.inf
-        best = D.argmin(1)
+        p, r = a[q]-a[q[0]], b[part]-a[q[0]]
+        apart = (p*p).sum(1)[:, None]+(r*r).sum(1)-2*p @ r.T > radius**2
+        D = (d[q]*d[q]).sum(1)[:, None]+size[part]-2*d[q] @ e[part].T
+        D += apart*np.float32(1e9)  # far above any descriptor distance, at most 128 x 255^2
         at = np.arange(len(q))
+        best = D.argmin(1)
         first = D[at, best]
         D[at, best] = np.inf
         # A point without a second candidate cannot be checked for ambiguity, so it is left out.
         second = D.min(1)
-        good = np.isfinite(second) & (first < ratio**2*second)
+        good = (second < 1e8) & (first < ratio**2*second)
         found += [cv.DMatch(int(rows[q[i]]), int(cols[part[best[i]]]), float(np.sqrt(max(first[i], 0)))) for i in np.flatnonzero(good)]
     return sorted(found, key=lambda m: m.queryIdx)

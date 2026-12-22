@@ -37,7 +37,7 @@ def layout(s, first):
     back = list(range(high-1, low-1, -1))
     photos = [STEP*k for k in out]+[STEP*k+2 for k in back]
     allowed = [False]*len(out)+[bool(s[k]-s[low] <= ZONE) for k in back]
-    needed = [bool(s[k]-s[low] <= NEAR) for k in out]+[True]*len(back)
+    needed = [bool(s[k]-s[low] <= NEAR) or k > high-3 for k in out]+[True]*len(back)  # the turn is measured from the last three
     return dict(photos=photos, out=len(out), allowed=allowed, features=needed)
 
 
