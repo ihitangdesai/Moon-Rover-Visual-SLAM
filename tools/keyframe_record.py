@@ -5,6 +5,7 @@
 FIRST must be divisible by 5. The same command resumes.
 """
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -18,19 +19,26 @@ from tools.stream_replay import quiet
 from tools.tilt_record import STEP, Recorder
 
 
+def check_settings(out, settings):
+    """One recording per folder. Parts start together, so the file must appear complete or not at all."""
+    note = out/'settings.json'
+    if not note.exists():
+        if any((out/'step5').glob('*.json')) and not note.exists():
+            raise SystemExit(f'{out} holds a recording without settings')
+        new = out/f'settings.{os.getpid()}.tmp'
+        new.write_text(json.dumps(settings))
+        new.replace(note)
+    if json.loads(note.read_text()) != settings:
+        raise SystemExit(f'{out} holds a recording with other settings')
+
+
 def main(out, name, first, last, detector, seeds, live=''):
     first, last, out, seeds = int(first), int(last), Path(out), [int(s) for s in seeds.split(',')]
     if first % STEP or detector not in ('precise', 'default'):
         raise SystemExit(__doc__)
     cv.setNumThreads(1)
     (out/'step5').mkdir(parents=True, exist_ok=True)
-    settings = json.dumps(dict(name=name, detector=detector, seeds=seeds))
-    note = out/'settings.json'
-    if note.exists() or any((out/'step5').iterdir()):
-        if not note.exists() or note.read_text() != settings:
-            raise SystemExit(f'{out} holds a recording with other settings')
-    else:
-        note.write_text(settings)
+    check_settings(out, dict(name=name, detector=detector, seeds=seeds))
     root = LUSNAR/name
     names = sorted(p.name for p in (root/'image0/color').glob('*.png'))
     rec, view, key = Recorder(4), None, None
