@@ -3,6 +3,7 @@
 Removes the root *.md files except KEEP, and turns links to them into plain text. Run it only on a separate checkout.
 """
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -13,6 +14,9 @@ def main(folder):
     root = Path(folder).resolve()
     if root == Path(__file__).resolve().parents[1]:
         raise SystemExit('Refusing to remove reports from the working repository')
+    git = lambda *a: subprocess.run(['git', '-C', str(root), *a], capture_output=True, text=True, check=True).stdout
+    if 'github.com' not in git('remote', 'get-url', 'origin') or git('ls-files', '--others', '--', '*.md'):
+        raise SystemExit('Expected a checkout of the GitHub repository without untracked .md files')
     gone = {p.name for p in root.glob('*.md')}-KEEP
     for name in gone:
         (root/name).unlink()

@@ -3,6 +3,9 @@
 Newest first. Git history has the detail.
 
 ## 2026-12-22
+- **Code review:** 12 findings fixed, among them safer resuming, a memory guard that cannot hang, and one bad point no longer switching
+  off refinement. `live_run` uses the baseline for KITTI until the keyframe method suits its speed.
+- **Automatic tests:** GitHub runs every test on each upload to `dev` or `main`. `pytest` added to the requirements.
 - **Keyframe pipeline:** `visual_slam/keyframe_vo.py` brings the confirmed motion method into streaming, with the same accuracy. Now the default for `live_run`.
 - **Step 2b confirmed:** strict rows, four-photo refinement and 5-frame steps cut position error on Moon_1 and Moon_2. Offline so far.
 

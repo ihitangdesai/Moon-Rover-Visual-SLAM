@@ -50,7 +50,8 @@ class KeyframeVOTests(unittest.TestCase):
         e = vo.push(2, 2, *scene(8))
         self.assertEqual((e.state, e.source_id, e.segment_id), ('TRACKING', 1, 0))
         np.testing.assert_allclose(e.pose, one.pose @ e.increment, atol=1e-12)
-        self.assertEqual(vo.push(3, 3, *scene(12)).source_id, 1)
+        # Keyframes return to the fixed schedule, so a resumed run equals a continuous one.
+        self.assertEqual([vo.push(i, i, *scene(8+i)).source_id for i in (3, 4, 5, 6)], [1, 1, 1, 5])
 
     def test_loss_has_no_pose_and_restarts_in_new_segment(self):
         vo = self.stream()

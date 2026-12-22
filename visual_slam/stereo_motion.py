@@ -30,11 +30,14 @@ def refine(source, target, T, f, c, b, scale=1., steps=20):
     """
     good = (source[:, 0]-source[:, 2] > .1) & (target[:, 0]-target[:, 2] > .1)
     source, target = source[good], target[good]
-    if len(source) < 6:
-        return T, False
     W = np.linalg.inv(T)
     R, t = W[:3, :3], W[:3, 3]
     X = triangulate(source, f, c, b)
+    # One point behind or almost inside a camera must not cost the whole frame its refinement.
+    good = (X[:, 2] > .1) & ((X @ R.T+t)[:, 2] > .1)
+    source, target, X = source[good], target[good], X[good]
+    if len(source) < 6:
+        return T, False
 
     def evaluate(R, t, X):
         Y = X @ R.T+t

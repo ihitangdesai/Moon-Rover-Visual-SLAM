@@ -1,5 +1,7 @@
 # Visual SLAM for moon rovers
 
+[![Tests](https://github.com/ihitangdesai/Moon-Rover-Visual-SLAM/actions/workflows/tests.yml/badge.svg?branch=dev)](https://github.com/ihitangdesai/Moon-Rover-Visual-SLAM/actions/workflows/tests.yml)
+
 **There is no GPS on the Moon. This project works out where a rover is, and maps the ground around it, using only two cameras.**
 
 SLAM means *simultaneous localization and mapping*: building a map while finding your own place in it. I started this

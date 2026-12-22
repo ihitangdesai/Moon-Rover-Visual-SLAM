@@ -5,7 +5,7 @@ Newest first within each group. Short outcomes. The full reports are not in this
 ## Lunar, current pipeline
 | Study | Outcome |
 |---|---|
-| Leftover tilt | Running |
+| Leftover tilt | Open. SIFT places features up to .5 px off, which explains about a fifth |
 | Pipeline integration | Same accuracy as offline on all 2689 steps, about 10% faster |
 | Better motion | Confirmed. End error 3.90 to 1.37 m on Moon_1, 2.90 to 1.19 m on Moon_2. Tilt not fully solved |
 | Rotation error | Reference wrong in frames 117-130. A small tilt bias in VO is likely |

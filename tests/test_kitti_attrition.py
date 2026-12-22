@@ -1,5 +1,6 @@
 """Deterministic controls for the diagnostic. No dataset access."""
 import unittest
+from importlib.util import find_spec
 import numpy as np
 from tools.kitti_attrition import associate, connectivity
 from tools.kitti_attrition_capture import snapshot
@@ -10,6 +11,7 @@ from dataclasses import asdict
 
 
 class Attrition(unittest.TestCase):
+    @unittest.skipUnless(find_spec('gtsam'), 'GTSAM unavailable')
     def test_capacity_release_is_after_seed_attempt(self):
         # Six stable points, two departing points, two genuine new observations.
         rig,p,_=scene()
@@ -51,6 +53,7 @@ class Attrition(unittest.TestCase):
         self.assertFalse(live)
         self.assertEqual(events[0]['status'],'ambiguous')
 
+    @unittest.skipUnless(find_spec('gtsam'), 'GTSAM unavailable')
     def test_shared_not_total_and_empty_no_promotion(self):
         rig,p,T=scene()
         m=LocalMap(rig,0,MapConfig(max_frame_gap=1))

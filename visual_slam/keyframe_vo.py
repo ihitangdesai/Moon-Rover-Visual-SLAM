@@ -62,7 +62,7 @@ class KeyframeStereoVO:
         self.core = PreciseStereoVO(left, right, workers=workers, seed=seed, pnp_recovery=pnp_recovery, **kwargs)
         self.seed, self.every = seed, every
         self.key = self.previous = None
-        self.segment, self.broken = 0, False
+        self.segment, self.broken, self.count = 0, False, -1
 
     def close(self):
         self.core.close()
@@ -102,7 +102,8 @@ class KeyframeStereoVO:
         temporal = core.tasks.submit(core.temporal, key['features'][0], features[0], self.seed) if key else None
         matches, points = core.tasks.submit(core.stereo, features, self.seed).result()
         now = dict(id=frame_id, time=timestamp_ns, images=(left, right), features=features,
-                   matches=matches, points=points, pose=np.eye(4), age=0)
+                   matches=matches, points=points, pose=np.eye(4))
+        self.count += 1
         if key is None:
             self.key = self.previous = now
             return PoseEstimate(frame_id, timestamp_ns, 'INITIAL', np.eye(4), segment_id=self.segment,
@@ -112,7 +113,7 @@ class KeyframeStereoVO:
         mark = time.perf_counter()
         T, support, reason = self._motion(key, now, temporal)
         if T is None and last is not key:
-            key = dict(last, age=0)
+            key = last
             T, support, reason = self._motion(key, now, core.temporal(key['features'][0], features[0], self.seed))
         stages['motion'] = time.perf_counter()-mark
         self.previous = now
@@ -126,8 +127,8 @@ class KeyframeStereoVO:
             self.segment, self.broken = self.segment+1, False
         now['pose'] = key['pose'] @ T
         source = key['id']
-        key['age'] += 1
-        self.key = now if key['age'] >= self.every else key
+        # A fixed schedule: parts that start on it, or resume on it, equal one continuous run even after a failure.
+        self.key = now if self.count % self.every == 0 else key
         return PoseEstimate(
             frame_id, timestamp_ns, 'TRACKING', now['pose'].copy(), np.linalg.inv(last['pose']) @ now['pose'], self.segment,
             'PnP+RANSAC, refined' if support['refined'] else 'PnP+RANSAC', support['recovered'],

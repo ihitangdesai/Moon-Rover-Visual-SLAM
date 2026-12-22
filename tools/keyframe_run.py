@@ -36,7 +36,7 @@ def main(out, name, first, last, live='', workers=4):
     cv.setNumThreads(1)
     out.mkdir(parents=True, exist_ok=True)
     file = out/f'poses_{first:04}.jsonl'
-    if file.exists() and sum(1 for _ in file.open()) == last-first:
+    if file.exists() and file.read_bytes().count(b'\n') == last-first:
         print('already complete', first, last)
         return
     begin = finished(file, first)

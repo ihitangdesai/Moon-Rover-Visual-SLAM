@@ -60,6 +60,16 @@ class StereoMotionTests(unittest.TestCase):
                 out.append(np.linalg.norm(M[:3, 3]-T[:3, 3]))
         self.assertLess(np.mean(ours), np.mean(pnp))
 
+    def test_one_bad_point_does_not_stop_the_refinement(self):
+        a, b, T = scene(np.random.default_rng(6))
+        W = np.linalg.inv(T)
+        bad = np.array([[0, 0, .28]])
+        near = _project(bad, F, C, B)[0]
+        self.assertLess((bad @ W[:3, :3].T+W[:3, 3])[0, 2], .05)
+        found, ok = refine(np.r_[a, near], np.r_[b, near], T, F, C, B)
+        self.assertTrue(ok)
+        np.testing.assert_allclose(found, T, atol=1e-7)
+
     def test_too_few_points_keeps_the_start(self):
         a, b, T = scene(np.random.default_rng(4), n=5)
         found, ok = refine(a, b, T, F, C, B)

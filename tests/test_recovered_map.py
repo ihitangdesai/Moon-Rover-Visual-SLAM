@@ -1,5 +1,6 @@
 """Exercise real PnP, observation transfer and BA with synthetic stereo."""
 import unittest
+from importlib.util import find_spec
 from unittest.mock import patch
 from types import SimpleNamespace
 import numpy as np
@@ -44,6 +45,7 @@ class Integration(unittest.TestCase):
                 frame_info=dict(frame_t_number=i,frame_t1_number=i+1,
                                 frame_t_timestamp_ns=i*100,frame_t1_timestamp_ns=(i+1)*100))
 
+    @unittest.skipUnless(find_spec('gtsam'), 'GTSAM unavailable')
     def test_native_recovery_native(self):
         for i in range(3):
             row = self.edge(i,i==1)

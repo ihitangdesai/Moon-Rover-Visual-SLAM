@@ -60,6 +60,8 @@ class Recorder:
         del self.vo.trajectory[:-1], self.vo.pose_records[:-1]
         self.vo.frame_results.clear()
         info, inliers = self.info or ([], [])
+        if any('left_idx_t' not in q or 'left_idx_t1' not in q for q in info):
+            info, inliers = [], []  # the estimator's last-resort pairs carry no stereo identity
         mask = np.zeros(len(info), bool)
         mask[inliers] = True
         data = np.c_[pixels(a['features'], a['stereo'][seed][1][1], [q['left_idx_t'] for q in info]),

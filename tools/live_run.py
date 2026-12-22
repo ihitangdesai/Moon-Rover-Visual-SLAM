@@ -2,7 +2,7 @@
 
   python -m tools.live_run Moon_1 0 200
   python -m tools.live_run KITTI_04 0 40
-  python -m tools.live_run Moon_1 0 200 baseline     the earlier frame-to-frame version
+  python -m tools.live_run Moon_1 0 200 baseline     the earlier frame-to-frame version, default for KITTI
 
 Saves nothing but the live recording. Never opens a true path. KITTI 10 is held out and refused.
 """
@@ -19,7 +19,9 @@ from visual_slam.keyframe_vo import KeyframeStereoVO
 from visual_slam.streaming import StreamingStereoVO
 
 
-def main(name, first, last, method='keyframe'):
+def main(name, first, last, method=None):
+    # The 3D check drops points that move over 2 m, which at KITTI speed is every match across several frames.
+    method = method or ('baseline' if name.startswith('KITTI_') else 'keyframe')
     first, last, Pipeline = int(first), int(last), dict(keyframe=KeyframeStereoVO, baseline=StreamingStereoVO)[method]
     if name.startswith('KITTI_'):
         if name[6:] == '10':

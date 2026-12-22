@@ -100,7 +100,7 @@ def long_gap(job):
 
 
 def score(T, truth, pairs, step):
-    """T: increments at every step-th frame. truth: camera poses at those frames."""
+    """T: increments at every step-th frame. truth: camera poses at those frames. Pairs start every 5 frames and overlap."""
     ref = np.linalg.inv(truth[0]) @ truth
     lost = [k for k, t in enumerate(T) if t is None]
     if lost:
@@ -110,7 +110,7 @@ def score(T, truth, pairs, step):
     D, E = np.linalg.inv(C[late]) @ C[late:], np.linalg.inv(ref[late]) @ ref[late:]
     gap = np.array([Rotation.from_matrix(R.T @ C[i//step][:3, :3].T @ C[j//step][:3, :3]).as_rotvec(degrees=True)
                     for i, j, R in pairs])
-    return dict(lost=0, tilt=float(gap[:, 0].mean()), tilt_se=float(gap[:, 0].std()/np.sqrt(len(gap)*step/GAP if step*4 < GAP else len(gap))),
+    return dict(lost=0, tilt=float(gap[:, 0].mean()), tilt_se=float(gap[:, 0].std()/np.sqrt(max(len(gap)*5/GAP, 1))),
                 gap_deg=float(np.median(np.linalg.norm(gap, axis=1))),
                 ate_late=rms(np.linalg.norm(D[:, :3, 3]-E[:, :3, 3], axis=1)),
                 ate=rms(np.linalg.norm(C[:, :3, 3]-ref[:, :3, 3], axis=1)),
