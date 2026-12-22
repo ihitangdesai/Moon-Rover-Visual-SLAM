@@ -22,7 +22,7 @@ ROOT = Path('/mnt/e/LuSNAR_results')
 KNOWN = {'Moon_2': (ROOT/'leftover_tilt_v1/precise5_Moon_2', ROOT/'local_map_v1/Moon_2'),
          'Moon_3': (ROOT/'leftover_tilt_v1/moon3_precise', ROOT/'local_map_v1/Moon_3'),
          'Moon_4': (ROOT/'local_map_v1_moon4/five', ROOT/'local_map_v1_moon4/more')}
-FAR, ZONE, NEAR = 130., 30., 50.  # m: one way, where loops are allowed, and how far along the way out they can reach
+FAR, ZONE = 130., 30.  # m: one way, and where loops are allowed
 SIZES, WAYS = [*np.arange(0, 6.01, .5).tolist(), 4.12], 8
 FOCAL, SIZE = 610.17784, (1024, 1024)
 FALSE_M, FALSE_DEG = .5, 5.
@@ -38,8 +38,7 @@ def layout(s, first):
     back = list(range(high-1, low-1, -1))
     photos = [STEP*k for k in out]+[STEP*k+2 for k in back]
     allowed = [False]*len(out)+[bool(s[k]-s[low] <= ZONE) for k in back]
-    needed = [bool(s[k]-s[low] <= NEAR) or k > high-3 for k in out]+[True]*len(back)  # the turn is measured from the last three
-    return dict(photos=photos, out=len(out), allowed=allowed, features=needed)
+    return dict(photos=photos, out=len(out), allowed=allowed)
 
 
 def plan(out):
@@ -213,19 +212,21 @@ def one(d, steps, points, true, matcher, size, way, count=True):
     return row
 
 
+def ground(out, d, seed):
+    """3D points (m) of every keyframe. No stand-ins: one that was meant to be out of view was picked as an old place."""
+    points = []
+    for photo in d['photos']:
+        with np.load(feature_file(out, d['route'], photo)) as z:
+            points.append(z[f'p{seed}']/1000)
+    return points
+
+
 def run(out, k, seed, arm, sizes=''):
     out, k, seed = Path(out), int(k), int(seed)
     cv.setNumThreads(1)
     d = json.loads((out/'drives.json').read_text())[k]
     steps, true, matcher = windows(out, k, d, seed), truth(d), Matcher(out, d, seed, arm == 'G')
-    points = []
-    for i, photo in enumerate(d['photos']):
-        file = feature_file(out, d['route'], photo)
-        if d['features'][i] and (i < d['out'] or d['allowed'][i]):
-            with np.load(file) as z:
-                points.append(z[f'p{seed}']/1000)
-        else:
-            points.append(np.full((1, 3), 1e4))  # too far from the loop to matter: never shares ground
+    points = ground(out, d, seed)
     file = out/'runs'/f'{arm}_{k}_{seed}.jsonl'
     file.parent.mkdir(exist_ok=True)
     rows = file.read_bytes().split(b'\n')[:-1] if file.exists() else []

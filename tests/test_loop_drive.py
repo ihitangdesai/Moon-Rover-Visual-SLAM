@@ -1,9 +1,10 @@
 import unittest
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
 from tests.test_loop_opposite import rover
-from tools.loop_drive import SEEDS, bend, judge, layout, until_wrong
+from tools.loop_drive import SEEDS, bend, feature_file, ground, judge, layout, until_wrong
 
 
 class LoopDriveTests(unittest.TestCase):
@@ -20,7 +21,18 @@ class LoopDriveTests(unittest.TestCase):
             may = [p for p, a in zip(d['photos'], d['allowed']) if a]
             self.assertLessEqual(s[max(may)//5]-s[out[0]//5], 30)
             self.assertTrue(d['allowed'][-1])
-            self.assertTrue(all(d['features'][d['out']-3:]))
+
+    def test_every_keyframe_has_its_own_points(self):
+        d = dict(route='Moon_3', photos=[0, 5, 7, 2])
+        with TemporaryDirectory() as out:
+            for photo in d['photos'][:3]:
+                file = feature_file(out, 'Moon_3', photo)
+                file.parent.mkdir(parents=True, exist_ok=True)
+                np.savez(file, p42=np.full((2, 3), 1000.*photo))
+            with self.assertRaises(FileNotFoundError):  # a missing photo stops the run at the start
+                ground(out, d, 42)
+            np.savez(feature_file(out, 'Moon_3', 2), p42=np.full((2, 3), 2000.))
+            self.assertEqual([p[0, 0] for p in ground(out, d, 42)], d['photos'])
 
     def test_bend_and_limit(self):
         P = np.array([rover(1.25*k, 0, 0) for k in range(105)])
