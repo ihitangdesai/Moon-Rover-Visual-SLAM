@@ -139,24 +139,29 @@ def prepare(out):
     print(len(pairs), 'pairs,', len({q[k] for q in pairs for k in 'ab'}), 'keyframes')
 
 
-def attempt(vo, A, B, a, b, seed):
-    """Match keyframe B to A as the pipeline would, using only matches on ground that both would see."""
+def attempt(vo, A, B, a, b, seed, find=None):
+    """Match keyframe B to A as the pipeline would, using only matches on ground that both would see.
+
+    find: another search, called with (keypoint rows, descriptors, points) of both.
+    """
     core = vo.core
     core.seed = vo.seed = seed
-    masks, frames = [], []
+    masks, frames, known = [], [], []
     for (features, stereo), here, there, i in ((A, a, b, 1), (B, b, a, 2)):
         matches, points = stereo[seed]
         X = np.array(points[0]).reshape(-1, 3)/1000
         mask = np.zeros(len(features[0][0]), bool)
         mask[[m[0] for m, good in zip(matches, shared(X, here, there)) if good]] = True
         masks.append(mask)
+        rows = np.array([m[0] for m in matches], int)
+        known.append((rows, features[0][1][rows], X))
         blank = np.zeros((SIZE, SIZE), np.uint8)
         frames.append(dict(id=i, time=i, images=(blank, blank), features=features, matches=matches, points=points))
     note = dict(seed=seed, ground=[int(m.sum()) for m in masks])
     search = core.temporal_matcher.search
 
     def visible(*args):
-        found = core._search(*args)
+        found = core._search(*args) if find is None else find(*known)
         kept = [m for m in found if masks[0][m.queryIdx] and masks[1][m.trainIdx]]
         note.update(matches=len(found), on_shared=len(kept))
         return kept
