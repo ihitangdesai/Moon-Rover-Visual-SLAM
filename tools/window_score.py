@@ -1,4 +1,5 @@
 """Score the arms of LOCAL_MAP_PLAN.md: A last keyframe, L linked motions, W refined window. Five seeds.
+LC and WC drop long matches that disagree with the 5-frame motions.
 
   python -m tools.window_score Moon_1 FIVE_FRAME_RECORDING WINDOW_RECORDING OUT.json [A,L,W]
 
@@ -22,6 +23,7 @@ from visual_slam.stereo_motion import refine
 from visual_slam.window import join_tracks, link_information, solve_links, solve_window
 
 WINDOW, LEAST = 5, 30
+FAR, TURN = 1., 5.  # m, degrees
 
 
 def match(job):
@@ -45,9 +47,26 @@ def match(job):
     return out
 
 
+def agreeing(edges):
+    """Drop long matches that contradict the chained 5-frame motions. Repeating ground gives matches one tile away."""
+    out = dict(edges)
+    for (i, j), e in edges.items():
+        if j-i == 1 or e is None:
+            continue
+        steps = [edges.get((k, k+1)) for k in range(i, j)]
+        if any(s is None for s in steps):
+            continue
+        D = np.linalg.inv(np.linalg.multi_dot([s[0] for s in steps])) @ e[0]
+        if np.linalg.norm(D[:3, 3]) > FAR or angle(D[:3, :3]) > TURN:
+            out[i, j] = None
+    return out
+
+
 def drive(edges, count, arm):
     """edges[(i, j)] = (T, information, obs) between keyframe numbers. Returns immediate poses, final poses, notes."""
     poses, final, kept, spent = [np.eye(4)], [], 0, []
+    if arm.endswith('C'):
+        edges, arm = agreeing(edges), arm[0]
     for j in range(1, count):
         if edges.get((j-1, j)) is None:
             return None, None, dict(lost=j)

@@ -35,6 +35,18 @@ class WindowToolTests(unittest.TestCase):
             short = drive({k: e for k, e in edges.items() if k[1] < 6}, 6, arm)[0]
             np.testing.assert_array_equal(whole[:6], short)
 
+    def test_a_match_one_ground_tile_away_is_dropped(self):
+        T, edges = self.edges(8, .12)
+        good = drive(edges, 8, 'LC')[0]
+        np.testing.assert_array_equal(good, drive(edges, 8, 'L')[0])  # nothing dropped when all agree
+        for key in ((1, 3), (2, 5)):
+            M, A, obs = edges[key]
+            M = M.copy()
+            M[0, 3] += 4.12
+            edges[key] = M, A, obs
+        self.assertGreater(np.linalg.norm(drive(edges, 8, 'L')[0][-1, :3, 3]-T[-1, :3, 3]), .3)
+        self.assertLess(np.linalg.norm(drive(edges, 8, 'LC')[0][-1, :3, 3]-T[-1, :3, 3]), .1)
+
     def test_missing_matches(self):
         _, edges = self.edges(6, .12)
         for arm in 'LW':
