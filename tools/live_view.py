@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 from urllib.request import urlopen
 
 import cv2 as cv
@@ -97,6 +98,13 @@ class LiveView:
             with self.safe():
                 self.worker.submit(self.write, self.count, e, images, self.vo.previous, dict(self.seen))
                 self.count += 1
+
+    def start(self, frame_id, time_ns, images):
+        """First row of a run that continues or skips earlier frames: where it starts, without a motion."""
+        seen, self.seen = self.seen, {}
+        self.frame(SimpleNamespace(frame_id=frame_id, timestamp_ns=time_ns, state='INITIAL', reason=None, method=None, increment=None,
+                                   inliers=0, residual_px=None, latency_s=0., stages={}), images)
+        self.seen = seen
 
     def write(self, k, e, images, now, seen):
         if not self.ok:

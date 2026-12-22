@@ -75,7 +75,10 @@ def main(out, name, first, last, live='', gaps=GAPS):
         if live and result is not None:
             saved = json.loads((Path(live)/'step5'/f'{i:04}.json').read_text())[0]
             shim = SimpleNamespace(previous=dict(features=now['features'], points=now['stereo'][SEEDS[0]][1]))
-            view = view or LiveView(shim, shown, name, i, last, (1024, 1024), 610.17784, .31, 20)
+            if view is None:  # the page takes its first row as the start, so that row has no motion
+                view = LiveView(shim, shown, name, i, last, (1024, 1024), 610.17784, .31, 20)
+                view.start(i, now['time'], images)
+                continue
             view.vo, view.seen = shim, shown
             view.frame(SimpleNamespace(
                 frame_id=i, timestamp_ns=now['time'], state='TRACKING' if saved['T'] else 'LOST', reason=None, method=None,

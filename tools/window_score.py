@@ -101,11 +101,17 @@ def measure(P, truth):
                 height=-float(truth[0][2, :3] @ (C[-1]-ref[-1])[:3, 3]))
 
 
-def main(name, five, more, out, arms='A,L,W'):
-    require(five, name, 'precise')
+def require_more(more, name):
+    """Settings of a window recording, after checking that it is the right one."""
     found = json.loads((Path(more)/'settings.json').read_text())
     if (found['name'], found['detector'], found['seeds']) != (name, 'precise', list(SEEDS)):
         raise SystemExit(f'{more} is another recording')
+    return found
+
+
+def main(name, five, more, out, arms='A,L,W'):
+    require(five, name, 'precise')
+    found = require_more(more, name)
     count = (len(photo_times(name))-1)//STEP+1
     keys, jobs = [], []
     for gap in (STEP, *found['gaps']):

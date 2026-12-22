@@ -17,6 +17,6 @@ with ProcessPoolExecutor(14) as pool:
             for j,r in M[g].items():
                 if r[42] is None: continue
                 k=j-g//5; X=P[k]@r[42][0]; rows.append((j*5,*(X[:3,3]-P[j][:3,3]),np.linalg.norm(r[42][0][:3,3]),np.linalg.norm((np.linalg.inv(P[k])@P[j])[:3,3]),len(r[42][2])))
-            a=np.array(rows);n=np.linalg.norm(a[:,1:4],axis=1);w=n>.3
-            print(name,'gap',g,'wrong',int(w.sum()),'of',len(a),'size histogram .3-7 m by .5:',np.histogram(n[w],np.arange(.3,7.4,.5))[0])
+            a=np.array(rows);n=np.linalg.norm(a[:,1:4],axis=1);w=n>1.;tile=(abs(n-4.12)<.3)|(abs(n-4.12*2**.5)<.3)
+            print(name,'gap',g,'over 1 m',int(w.sum()),'of',len(a),'at one tile or one diagonal',int(tile.sum()),'between .3 and 1 m',int(((n>.3)&~w).sum()),'size histogram .3-7 m by .5:',np.histogram(n[w],np.arange(.3,7.4,.5))[0])
             for r in a[w][::max(1,int(w.sum()/9))]: print('   frame %d offset right %.2f down %.2f forward %.2f | measured %.2f chained %.2f | points %d'%tuple(r))

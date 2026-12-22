@@ -1,6 +1,6 @@
 """Run KeyframeStereoVO with the local map over the start of a LuSNAR sequence. Never opens a true path.
 
-  python -m tools.window_run OUT Moon_1 LAST [live] [WORKERS] [SEED]
+  python -m tools.window_run OUT Moon_1 LAST|end [live] [WORKERS] [SEED]
 
 One continuous run, because each window builds on the one before. The same command resumes from the last keyframe.
 """
@@ -13,7 +13,7 @@ import numpy as np
 
 from tools.live_view import LUSNAR, LiveView
 from tools.lunar_run import LEFT, RIGHT
-from tools.recordings import check_settings
+from tools.recordings import check_settings, photo_times
 from tools.stream_replay import quiet
 from tools.viewdata import watch
 from visual_slam.keyframe_vo import KeyframeStereoVO
@@ -36,7 +36,7 @@ def load(file):
 
 
 def main(out, name, last, live='', workers=8, seed=42):
-    last, out, seed = int(last), Path(out), int(seed)
+    last, out, seed = len(photo_times(name))-1 if last == 'end' else int(last), Path(out), int(seed)
     cv.setNumThreads(1)
     out.mkdir(parents=True, exist_ok=True)
     check_settings(out, dict(name=name, detector='precise', seed=seed, window=WINDOW), 'poses.jsonl')
@@ -64,7 +64,9 @@ def main(out, name, last, live='', workers=8, seed=42):
         quiet(vo.restore, state, [photo(i) for i in state['ids']])
         print('continuing from', begin)
     seen = watch(vo.core)
-    view = LiveView(vo, seen, name, begin+bool(state), last, (1024, 1024), 610.17784, .31, 20) if live else None
+    view = LiveView(vo, seen, name, begin, last, (1024, 1024), 610.17784, .31, 20) if live else None
+    if view and state:
+        view.start(begin, vo.previous['time'], vo.previous['images'])
     with file.open('a') as log:
         for i in range(begin+1 if state else 0, last+1):
             seen.clear()

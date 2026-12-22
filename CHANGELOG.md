@@ -3,6 +3,7 @@
 Newest first. Git history has the detail.
 
 ## 2026-12-22
+- **Third code review:** 6 findings fixed, all in checking and display tools. No result changed.
 - **Local map in the pipeline,** off by default: `KeyframeStereoVO(window=5)`, or `live_run ... map`. `tools/window_run.py` runs it resumably.
 - **Step 3 confirmed offline:** refining five keyframes together cuts average error 32% on Moon_1 to 3 and 27% on unseen Moon_4.
 - **Found:** the simulated ground repeats every 4.12 m, so many agreeing points can still be a wrong match. Matters for loop closure.

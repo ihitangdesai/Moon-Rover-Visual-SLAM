@@ -39,6 +39,26 @@ class LiveViewTests(unittest.TestCase):
         view.close()
         return view
 
+    def test_a_continued_run_starts_without_an_error(self):
+        import cv2 as cv
+        keys = [cv.KeyPoint(100., 50., 1.)]
+        now = dict(features=((keys, None), (keys, None)), points=([np.array([0., 0., 5000.])], [(0, 0)]))
+        view = LiveView(SimpleNamespace(previous=now), {}, 'Test_1', 5, 6, (200, 100), 100., .3, root=self.root, show=False)
+        images, T = [np.full((100, 200), 90, np.uint8)]*2, np.eye(4)
+        T[2, 3] = .23
+        view.start(5, 5, images)
+        view.frame(SimpleNamespace(frame_id=6, timestamp_ns=6, state='TRACKING', reason=None, method=None, increment=T, inliers=9,
+                                   residual_px=.5, latency_s=.1, stages={}), images)
+        view.close()
+        self.assertTrue(view.ok)
+        truth = np.tile(np.eye(4), (7, 1, 1))
+        truth[:, 2, 3] = .23*np.arange(7)
+        with mock.patch.object(live_view, 'true_path', return_value=(None, truth)):
+            sessions = Sessions(self.root)
+            rows = sessions.get(sessions.names()[0]).read().rows
+        self.assertEqual([r['state'] for r in rows], ['INITIAL', 'TRACKING'])
+        self.assertAlmostEqual(rows[1]['err'], 0, places=9)
+
     def read(self, truth):
         with mock.patch.object(live_view, 'true_path', return_value=truth):
             sessions = Sessions(self.root)
