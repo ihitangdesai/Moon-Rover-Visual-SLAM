@@ -14,12 +14,16 @@ def watch(core):
 
     def watch_temporal(a, b, seed=None):
         matches = temporal(a, b, seed)
+        if getattr(core, 'side_match', False):
+            return matches
         seen['temporal'] = np.array([(*a[0][m.queryIdx].pt, *b[0][m.trainIdx].pt) for m in matches],
                                     np.float32).reshape(-1, 4)
         return matches
 
     def watch_pnp(points, info, *args, **kwargs):
         result = pnp(points, info, *args, **kwargs)
+        if getattr(core, 'side_match', False):
+            return result
         used = np.array([(*q['kp_t_pt'], *q['kp_t1_pt']) for q in info], np.float32).reshape(-1, 4)
         mask = np.zeros(len(used), bool)
         mask[result[2].get('inlier_indices', [])] = True

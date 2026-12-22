@@ -1,0 +1,90 @@
+"""Run KeyframeStereoVO with the local map over the start of a LuSNAR sequence. Never opens a true path.
+
+  python -m tools.window_run OUT Moon_1 LAST [live] [WORKERS] [SEED]
+
+One continuous run, because each window builds on the one before. The same command resumes from the last keyframe.
+"""
+import json
+import sys
+from pathlib import Path
+
+import cv2 as cv
+import numpy as np
+
+from tools.live_view import LUSNAR, LiveView
+from tools.lunar_run import LEFT, RIGHT
+from tools.recordings import check_settings
+from tools.stream_replay import quiet
+from tools.viewdata import watch
+from visual_slam.keyframe_vo import KeyframeStereoVO
+
+WINDOW = 5
+
+
+def save(file, state):
+    pixels = {f'm{k}': o for k, (_, _, o) in enumerate(state['matches'])}
+    new = file.with_suffix('.tmp.npz')
+    np.savez(new, ids=state['ids'], cameras=state['cameras'], segment=state['segment'], kept=state['kept'],
+             pairs=np.array([m[:2] for m in state['matches']], int), **pixels)
+    new.replace(file)
+
+
+def load(file):
+    with np.load(file) as z:
+        return dict(ids=z['ids'].tolist(), cameras=z['cameras'], segment=int(z['segment']), kept=int(z['kept']),
+                    matches=[(int(i), int(j), z[f'm{k}']) for k, (i, j) in enumerate(z['pairs'])])
+
+
+def main(out, name, last, live='', workers=8, seed=42):
+    last, out, seed = int(last), Path(out), int(seed)
+    cv.setNumThreads(1)
+    out.mkdir(parents=True, exist_ok=True)
+    check_settings(out, dict(name=name, detector='precise', seed=seed, window=WINDOW), 'poses.jsonl')
+    file, kept = out/'poses.jsonl', out/'state.npz'
+    rows = file.read_bytes().split(b'\n')[:-1] if file.exists() else []
+    if len(rows) >= last:
+        print('already complete', name, last)
+        return
+    state = load(kept) if kept.exists() else None
+    begin = state['ids'][-1] if state else 0
+    if len(rows) < begin or [json.loads(x)['id'] for x in rows[:begin]] != list(range(1, begin+1)):
+        raise SystemExit(f'Unexpected rows in {file}')
+    new = file.with_suffix('.tmp')
+    new.write_bytes(b''.join(x+b'\n' for x in rows[:begin]))
+    new.replace(file)
+    root = LUSNAR/name
+    names = sorted(p.name for p in (root/'image0/color').glob('*.png'))
+
+    def photo(i):
+        pair = [cv.imread(str(root/k/'color'/names[i]), cv.IMREAD_GRAYSCALE) for k in ('image0', 'image1')]
+        return i, int(names[i][:-4]), *pair
+    vo = quiet(KeyframeStereoVO, LEFT, RIGHT, workers=int(workers), seed=seed, window=WINDOW,
+               output_dir='/tmp/claude-1000/window_vo', triangulation_backend='manual')
+    if state:
+        quiet(vo.restore, state, [photo(i) for i in state['ids']])
+        print('continuing from', begin)
+    seen = watch(vo.core)
+    view = LiveView(vo, seen, name, begin+bool(state), last, (1024, 1024), 610.17784, .31, 20) if live else None
+    with file.open('a') as log:
+        for i in range(begin+1 if state else 0, last+1):
+            seen.clear()
+            frame = photo(i)
+            e = quiet(vo.push, *frame)
+            if view:
+                view.frame(e, frame[2:])
+            if i:
+                log.write(json.dumps(dict(
+                    id=i, source=e.source_id, time_ns=e.timestamp_ns, state=e.state, method=e.method, reason=e.reason,
+                    inliers=e.inliers, latency=e.latency_s, stages=e.stages, kept=vo.window_kept,
+                    T=None if e.increment is None else e.increment.tolist()))+'\n')
+                log.flush()
+                if i % vo.every == 0 and e.state == 'TRACKING':
+                    save(kept, vo.state())
+    if view:
+        view.close()
+    vo.close()
+    print('done', name, last)
+
+
+if __name__ == '__main__':
+    main(*sys.argv[1:])

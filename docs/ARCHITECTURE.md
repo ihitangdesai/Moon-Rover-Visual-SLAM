@@ -3,7 +3,8 @@
 ## From photos to a path
 Entry point: `KeyframeStereoVO.push()` in `visual_slam/keyframe_vo.py`. It measures each frame against a keyframe, renewed every 5 frames,
 leaves out stereo pairs more than 1.5 px off the common row, and refines PnP on all four images (`stereo_motion.py`). If the keyframe
-fails, the previous frame is tried once. The table describes the shared steps and the earlier baseline.
+fails, the previous frame is tried once. With `window=5` (off by default) each keyframe is also matched to the two before the last one, and
+the last five keyframes and their points are refined together (`window.py`). The table describes the shared steps and the earlier baseline.
 
 Baseline: `StreamingStereoVO.push()` in `visual_slam/streaming.py`. It takes one stereo pair and returns one pose or an
 explicit loss. It runs the reference estimator in `visual_slam/slam_core.py` with parallel versions of the slow parts.

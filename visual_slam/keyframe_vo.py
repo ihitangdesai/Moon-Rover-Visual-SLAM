@@ -2,6 +2,8 @@
 
 Differences from StreamingStereoVO: the motion source is the last keyframe instead of the previous frame, stereo pairs
 off the common image row are left out, PnP is refined on all four images, and SIFT positions are corrected.
+With window=5, each keyframe is also matched to the two before the last one, and the last five keyframes and all their
+points are refined together (LOCAL_MAP_PLAN.md, method W).
 """
 import time
 
@@ -11,6 +13,9 @@ import numpy as np
 from visual_slam.geometry import convert_increment
 from visual_slam.stereo_motion import refine
 from visual_slam.streaming import FastStereoVO, PoseEstimate
+from visual_slam.window import join_tracks, link_information, solve_window
+
+LIMIT = 'correspondence_spatial_threshold_mm'
 
 
 class PreciseStereoVO(FastStereoVO):
@@ -25,7 +30,8 @@ class PreciseStereoVO(FastStereoVO):
             raise ValueError('Refinement needs a rectified pair, square pixels and the left camera at the origin')
         self.camera = float(K[0, 0]), (float(K[0, 2]), float(K[1, 2])), float(C[0])
         self.row_limit = row_limit
-        self.right_pixels = None
+        self.right_pixels = self.used = None
+        self.side_match = False  # True during extra matches, which a viewer should not show as the frame's own
         if precise_sift:
             # OpenCV's default places features .25 px off, and up to .5 px off in the tilted views. This removes it.
             old = self.asift.detector
@@ -42,6 +48,7 @@ class PreciseStereoVO(FastStereoVO):
         return super().process_frame_pair(*images, measurements=measurements, **kwargs)
 
     def estimate_pose_change_pnp(self, points, info, left_kp_t1, *, audit=None):
+        self.used = None
         source, target = self.right_pixels
         obs = np.array([(*q['kp_t_pt'], *source[q['left_idx_t']], *q['kp_t1_pt'], *target[q['left_idx_t1']])
                         for q in info], float).reshape(-1, 8)
@@ -52,6 +59,7 @@ class PreciseStereoVO(FastStereoVO):
         if summary['status'] != 'success':
             return t, R, summary
         kept = good[summary['inlier_indices']]
+        self.used = obs[kept]
         T = np.eye(4)
         T[:3, :3], T[:3, 3] = R, t
         T, converged = refine(obs[kept, :4], obs[kept, 4:], T, *self.camera)
@@ -65,9 +73,13 @@ class PreciseStereoVO(FastStereoVO):
 class KeyframeStereoVO:
     """push() one frame, get one final pose or an explicit loss. Same contract as StreamingStereoVO."""
 
-    def __init__(self, left, right, workers=8, seed=42, every=5, pnp_recovery=True, **kwargs):
+    def __init__(self, left, right, workers=8, seed=42, every=5, pnp_recovery=True, window=0, reach=3, **kwargs):
         self.core = PreciseStereoVO(left, right, workers=workers, seed=seed, pnp_recovery=pnp_recovery, **kwargs)
-        self.seed, self.every = seed, every
+        if window and (window < 2 or not 1 <= reach < window):
+            raise ValueError('window must hold at least two keyframes, and reach must be shorter')
+        self.seed, self.every, self.window, self.reach = seed, every, window, reach
+        self.frames, self.matches = [], []  # the window: keyframes, and (older id, newer id, pixels) between them
+        self.window_kept = 0  # windows that did not converge and kept the plain motion
         self.key = self.previous = None
         self.segment, self.broken, self.count = 0, False, -1
 
@@ -92,7 +104,65 @@ class KeyframeStereoVO:
             return None, None, 'No valid PnP motion'
         T = np.eye(4)
         T[:3, :3], T[:3, 3] = pnp['rotation'], pnp['translation']
-        return convert_increment(T, core.T_output_F), dict(pnp['summary'], recovered=bool(r['recovery']['accepted'])), None
+        return T, dict(pnp['summary'], recovered=bool(r['recovery']['accepted'])), None
+
+    def _refine_window(self, key, now, T, pixels):
+        """Add keyframe now, measured from key by T, and refine the window. Only now's new pose is reported."""
+        core = self.core
+        if not self.frames or self.frames[-1] is not key:  # first keyframe, or a fallback broke the schedule
+            self.frames, self.matches = [key], []
+        now['camera'] = key['camera'] @ T
+        self.matches.append((key['id'], now['id'], pixels))
+        limit = core.adaptive_params.params[LIMIT]
+        core.side_match = True
+        try:
+            for back in range(2, min(self.reach, len(self.frames))+1):
+                source = self.frames[-back]
+                core.adaptive_params.params[LIMIT] = limit*back  # the rover itself moves further over a longer gap
+                M, support, _ = self._motion(source, now, core.temporal(source['features'][0], now['features'][0], self.seed))
+                used = core.used
+                if (M is not None and support['refined'] and len(used) >= 30
+                        and link_information(used, M, *core.camera) is not None):
+                    self.matches.append((source['id'], now['id'], used))
+        finally:
+            core.adaptive_params.params[LIMIT] = limit
+            core.side_match = False
+        self.frames = (self.frames+[now])[-self.window:]
+        at = {f['id']: k for k, f in enumerate(self.frames)}
+        self.matches = [m for m in self.matches if m[0] in at]
+        ordered = sorted(((at[i], at[j], o) for i, j, o in self.matches), key=lambda m: (m[1], m[0]))
+        cameras, _, ok = solve_window([f['camera'] for f in self.frames], *join_tracks(ordered), *core.camera)
+        if ok:
+            for f, C in zip(self.frames, cameras):
+                f['camera'] = C
+                f['pose'] = convert_increment(C, core.T_output_F)
+        self.window_kept += not ok
+        return ok
+
+    def state(self):
+        """What a later run needs to continue exactly from the newest keyframe, besides that window's photos."""
+        if not self.window or self.broken or not self.frames or self.frames[-1] is not self.previous:
+            raise ValueError('Only a keyframe can be continued from')
+        return dict(ids=[f['id'] for f in self.frames], cameras=np.array([f['camera'] for f in self.frames]),
+                    segment=self.segment, kept=self.window_kept, matches=list(self.matches))
+
+    def restore(self, state, photos):
+        """photos: (id, timestamp, left, right) of every keyframe in state, in order."""
+        if self.count != -1 or [p[0] for p in photos] != list(state['ids']):
+            raise ValueError('Restore needs a new instance and the same keyframes')
+        self.frames = []
+        for (i, stamp, left, right), camera in zip(photos, state['cameras']):
+            f = self._measure(i, stamp, left, right, self.core.extract_pair([left, right]))
+            f.update(camera=np.array(camera), pose=convert_increment(camera, self.core.T_output_F))
+            self.frames.append(f)
+        self.matches, self.segment, self.window_kept = list(state['matches']), int(state['segment']), int(state['kept'])
+        self.key = self.previous = self.frames[-1]
+        self.count = 0
+
+    def _measure(self, frame_id, timestamp_ns, left, right, features):
+        matches, points = self.core.tasks.submit(self.core.stereo, features, self.seed).result()
+        return dict(id=frame_id, time=timestamp_ns, images=(left, right), features=features, matches=matches,
+                    points=points, pose=np.eye(4), camera=np.eye(4))
 
     def push(self, frame_id, timestamp_ns, left, right):
         last, key, core = self.previous, self.key, self.core
@@ -107,9 +177,7 @@ class KeyframeStereoVO:
         stages['features'] = time.perf_counter()-start
         mark = time.perf_counter()
         temporal = core.tasks.submit(core.temporal, key['features'][0], features[0], self.seed) if key else None
-        matches, points = core.tasks.submit(core.stereo, features, self.seed).result()
-        now = dict(id=frame_id, time=timestamp_ns, images=(left, right), features=features,
-                   matches=matches, points=points, pose=np.eye(4))
+        now = self._measure(frame_id, timestamp_ns, left, right, features)
         self.count += 1
         if key is None:
             self.key = self.previous = now
@@ -128,12 +196,18 @@ class KeyframeStereoVO:
             # The new frame starts a segment with no claimed relation to the old one.
             self.key = now
             self.broken = True
+            self.frames, self.matches = [], []
             return PoseEstimate(frame_id, timestamp_ns, 'LOST', reason=reason,
                                 latency_s=time.perf_counter()-start, stages=stages)
         if self.broken:
             self.segment, self.broken = self.segment+1, False
-        now['pose'] = key['pose'] @ T
+        now['pose'] = key['pose'] @ convert_increment(T, core.T_output_F)
+        now['camera'] = key['camera'] @ T
         source = key['id']
+        if self.window and self.count % self.every == 0:
+            mark = time.perf_counter()
+            self._refine_window(key, now, T, core.used)
+            stages['window'] = time.perf_counter()-mark
         # A fixed schedule: parts that start on it, or resume on it, equal one continuous run even after a failure.
         self.key = now if self.count % self.every == 0 else key
         return PoseEstimate(
