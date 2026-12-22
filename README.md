@@ -11,21 +11,21 @@ project as a research intern at ISRO, India's space agency, and am developing it
 
 ## Result so far
 
-On three routes of simulated Moon (LuSNAR), with every step tracked:
+On four routes of simulated Moon (LuSNAR), with every photo tracked:
 
-| Measure | Moon_1, 261 m | Moon_2, 342 m | Moon_3, 256 m |
-|---|---|---|---|
-| **Position error at the end** | **0.82 m** (0.31% of the distance) | **1.34 m** (0.39%) | **1.48 m** (0.58%) |
-| Average position error (RMS) | 0.35 m | 0.70 m | 0.58 m |
-| Direction error at the end | 0.47° | 1.00° | 0.95° |
+| Measure | Moon_1, 261 m | Moon_2, 343 m | Moon_3, 256 m | **Moon_4, 291 m, final test** |
+|---|---|---|---|---|
+| **Position error at the end** | **0.48 m** (0.18% of the distance) | **0.81 m** (0.24%) | **1.14 m** (0.45%) | **0.61 m** (0.21%) |
+| Average position error (RMS) | 0.23 m | 0.43 m | 0.45 m | 0.40 m |
+| Direction error at the end | 0.22° | 0.60° | 0.73° | 0.48° |
 
-All numbers are averages over five random seeds. The table is measured at every fifth photo. The first version, measured from photo to
-photo, ended 3.90 m off on Moon_1 and 2.90 m off on Moon_2.
+The first version, measured from photo to photo, ended 3.90 m off on Moon_1 and 2.90 m off on Moon_2.
 
-The method was developed on Moon_1 and Moon_2, and its last change was confirmed on Moon_3, which had not been scored before. That change
-lowered the average error on all three routes, but made the end position on Moon_2 slightly worse, from 1.19 to 1.34 m. The table
-comes from recorded matches. The full pipeline was then run on all three routes with one seed. It tracked every photo and gave the same
-motion as the recordings.
+- **Conditions:** averages over five random seeds, at every fifth photo, with the local map on (`map` below, off by default).
+- **A fair test:** Moon_1 to 3 were used to choose the method. Moon_4 was opened only afterwards and scored once. There the local map cut the
+  average error from 0.54 to 0.40 m.
+- **From recorded matches:** the table is computed offline. The full pipeline then ran all four routes with one seed and gave the same motion.
+- **Still weak:** every path ends too low, and the reason is not fully known. All images are simulated.
 
 The true path is used only for scoring, never by the estimator, and the estimate is not stretched or fitted to it.
 The chart shows one run.
@@ -38,7 +38,8 @@ flowchart LR
     B --> C[Work out how far<br/>away they are]
     C --> D[Match them to<br/>a recent key photo]
     D --> E[Work out the motion<br/>from all four photos]
-    E --> F[Path and 3D map]
+    E --> G[Fine-tune the last five<br/>key photos together]
+    G --> F[Path and 3D map]
 ```
 
 Lunar ground is hard for cameras: grey, repetitive, and lit by harsh low sun. Each photo is therefore searched from 21
@@ -51,11 +52,11 @@ speed last. [Full architecture](docs/ARCHITECTURE.md)
 |---|---|
 | Motion from two cameras (stereo visual odometry) | ✅ Working |
 | 3D map for display | ✅ Working |
-| Removing a small leftover tilt error | 🔬 In progress |
-| Refinement of path and map (bundle adjustment) | ⚠️ Built, but off: it made position worse |
+| Local map: refining five key photos together | ✅ Working, optional |
+| Height: paths end too low | 🔬 Open |
 | Loop closure: recognising a place and correcting the path | ⬜ Not working yet |
 | Finding itself again after getting lost | ⬜ Planned |
-| Real time | ⬜ Planned last. Now about 1.5 to 2 s per frame on a laptop |
+| Real time | ⬜ Planned last. Now about 1.5 s per photo on a laptop |
 
 Until loop closure works, this is visual odometry with a map, not complete SLAM. [Roadmap](docs/ROADMAP.md)
 
@@ -77,6 +78,7 @@ python3.11 -m venv .venv
 
 tools/check.sh                                     # all tests, in parallel
 .venv/bin/python -m tools.live_run Moon_1 0 200    # run the pipeline and watch it live
+.venv/bin/python -m tools.live_run Moon_1 0 200 map    # the same with the local map
 .venv/bin/python -m tools.serve_site               # project site at localhost:8420
 ```
 

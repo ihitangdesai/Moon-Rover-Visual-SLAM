@@ -1,6 +1,6 @@
-"""Draw the estimated paths beside the true path for the README. python -m tools.readme_figure BASELINE RECORDING OUT.svg"""
+"""Draw the estimated paths beside the true path for the README. python -m tools.readme_figure BASELINE WINDOW_RUN OUT.svg"""
+import json
 import sys
-from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import matplotlib
@@ -8,27 +8,22 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
 
-from tools.live_view import true_path
 from tools.lunar_score import load
-from tools.recordings import require
+from tools.recordings import photo_poses
 from tools.rotation_sources import chain
-from tools.tilt_score import SEEDS, motions
 
 
 def main(run, new, out):
-    require(new, 'Moon_1', 'precise')
+    note = json.loads((Path(new)/'settings.json').read_text())
+    if (note['name'], note.get('window')) != ('Moon_1', 5):
+        raise SystemExit(f'{new} is not a Moon_1 run with the local map')
+    latest = [json.loads(x)['T'] for x in (Path(new)/'poses.jsonl').read_text().splitlines()]
     rows = load(Path(run))
-    if any(r['T'] is None for r in rows):
-        raise SystemExit('The run has lost steps')
-    _, truth = true_path('Moon_1')
-    # The current method, seed 42, at every 5th frame. A missing file stops this.
-    jobs = [(Path(new)/'step5', i, dict.fromkeys(SEEDS), ['BC']) for i in range(5, len(truth), 5)]
-    with ProcessPoolExecutor(14) as pool:
-        latest = [m[42]['BC'][0] for m in pool.map(motions, jobs, chunksize=2)]
+    truth = photo_poses('Moon_1')
+    if any(r['T'] is None for r in rows) or None in latest or not len(rows) == len(latest) == len(truth)-1:
+        raise SystemExit('A run has lost or missing steps')
     # Aligned at the first frame only, never fitted.
     old, ours = (truth[0] @ chain(np.array(x)) for x in ([r['T'] for r in rows], latest))
-    last = 5*len(latest)
-    truth, old = truth[:last+1], old[:last+1]
     end = np.linalg.norm(ours[-1][:3, 3]-truth[-1][:3, 3])
     length = np.linalg.norm(np.diff(truth[:, :3, 3], axis=0), axis=1).sum()
     print(f'end error {end:.2f} m over {length:.0f} m')

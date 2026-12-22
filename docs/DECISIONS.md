@@ -4,6 +4,8 @@ Newest first. A changed decision gets a new entry, and the old one stays.
 
 | Date | Decision | Why |
 |---|---|---|
+| 2026-12-22 | Use the refined window of five keyframes, off by default. Replaces the 2026-12-21 rule on bundle adjustment for the lunar pipeline | Average error down 32% on Moon_1 to 3 and 27% on unseen Moon_4 (report) |
+| 2026-12-22 | Never accept a revisit because many points agree | The simulated ground repeats every 4.12 m, with up to 1,954 agreeing points on a wrong tile |
 | 2026-12-21 | Do not tune to Moon_1 frames 117-130 | The reference disagrees with the photos there: 1.71 px against .27 for VO (study) |
 | 2026-12-21 | Judge tilt fixes with direct long-gap photo matches as well as the reference | Comparing two chained paths pointed at the wrong culprit (same study) |
 | 2026-12-21 | Every pipeline run shows in a private live view, except speed tests | Requested by Hitang. Tested not to change results |
