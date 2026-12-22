@@ -4,6 +4,7 @@ Newest first. A changed decision gets a new entry, and the old one stays.
 
 | Date | Decision | Why |
 |---|---|---|
+| 2026-12-22 | Finished work reaches `dev` through pull requests, no longer by a direct push | Requested by Hitang. Tests and review happen before the merge, and each step gets one page that explains it |
 | 2026-12-22 | Use the refined window of five keyframes, off by default. Replaces the 2026-12-21 rule on bundle adjustment for the lunar pipeline | Average error down 32% on Moon_1 to 3 and 27% on unseen Moon_4 (report) |
 | 2026-12-22 | Never accept a revisit because many points agree | The simulated ground repeats every 4.12 m, with up to 1,954 agreeing points on a wrong tile |
 | 2026-12-21 | Do not tune to Moon_1 frames 117-130 | The reference disagrees with the photos there: 1.71 px against .27 for VO (study) |
