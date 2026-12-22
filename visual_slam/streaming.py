@@ -218,6 +218,7 @@ class PoseEstimate:
     reason: Optional[str] = None
     latency_s: float = 0.
     stages: dict = field(default_factory=dict)
+    source_id: Optional[int] = None  # frame the motion was measured from, when it is a keyframe
 
 
 class StreamingStereoVO:
