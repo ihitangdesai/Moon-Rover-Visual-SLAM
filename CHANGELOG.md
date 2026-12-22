@@ -3,6 +3,7 @@
 Newest first. Git history has the detail.
 
 ## 2026-12-22
+- **Guided matching** looks only near the predicted position. It recognises opposite views in 36% of the test pairs instead of 23%, and further away. Being tested next.
 - **Step 4 started, loop closure:** the matcher recognises ground seen from the opposite side, but only from about 2 to 6 m. Further away it picks a wrong ground tile.
 - **Step 3 done:** the full pipeline with the local map ran four Moon routes without losing a photo and equals the scored result. New README results and chart.
 - **Third code review:** 6 findings fixed, all in checking and display tools. No result changed.
