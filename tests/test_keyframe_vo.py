@@ -84,6 +84,21 @@ class KeyframeVOTests(unittest.TestCase):
         self.assertGreaterEqual(min(s['inlier_indices']), 30)
         np.testing.assert_allclose(t, [.1, 0, 0], atol=1e-6)
 
+    def test_features_sit_where_the_dots_are(self):
+        core = PreciseStereoVO(LEFT, RIGHT, **self.kw)
+        self.addCleanup(core.close)
+        rng, (yy, xx) = np.random.default_rng(0), np.mgrid[:400, :400].astype(float)
+        dots = np.array([(x, y) for x in range(60, 360, 70) for y in range(60, 360, 70)])+rng.uniform(-.5, .5, (25, 2))
+        image = sum(90*np.exp(-((xx-x)**2+(yy-y)**2)/32) for x, y in dots)+110
+        image = np.clip(image, 0, 255).round().astype(np.uint8)
+        for tilt, turn in ((None, None), (2**.5, 0.), (2., 0.), (2., 90.)):
+            keys, _ = core._view((image, tilt, turn))
+            d = np.array([k.pt for k in keys])[:, None]-dots[None]
+            near = d[np.arange(len(d)), np.linalg.norm(d, axis=2).argmin(1)]
+            near = near[np.linalg.norm(near, axis=1) < 3]
+            self.assertGreater(len(near), 10)
+            self.assertLess(np.abs(np.median(near, axis=0)).max(), .05, (tilt, turn))
+
     def test_needs_a_rectified_pair(self):
         with self.assertRaises(ValueError):
             PreciseStereoVO(LEFT, dict(RIGHT, C=np.array([500., 20, 0])), **self.kw)

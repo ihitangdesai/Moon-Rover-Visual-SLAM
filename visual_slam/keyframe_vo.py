@@ -1,10 +1,11 @@
 """Streaming stereo VO that measures each frame against a keyframe. See KEYFRAME_VO_PLAN.md.
 
 Differences from StreamingStereoVO: the motion source is the last keyframe instead of the previous frame, stereo pairs
-off the common image row are left out, and PnP is refined on all four images.
+off the common image row are left out, PnP is refined on all four images, and SIFT positions are corrected.
 """
 import time
 
+import cv2 as cv
 import numpy as np
 
 from visual_slam.geometry import convert_increment
@@ -25,6 +26,11 @@ class PreciseStereoVO(FastStereoVO):
         self.camera = float(K[0, 0]), (float(K[0, 2]), float(K[1, 2])), float(C[0])
         self.row_limit = row_limit
         self.right_pixels = None
+        # OpenCV's default places features .25 px off, and up to .5 px off in the tilted views. This setting removes it.
+        old = self.asift.detector
+        self.asift.detector = cv.SIFT_create(
+            nfeatures=old.getNFeatures(), nOctaveLayers=old.getNOctaveLayers(), contrastThreshold=old.getContrastThreshold(),
+            edgeThreshold=old.getEdgeThreshold(), sigma=old.getSigma(), enable_precise_upscale=True)
 
     def process_frame_pair(self, *images, measurements=None, **kwargs):
         if measurements is None:

@@ -11,18 +11,18 @@ project as a research intern at ISRO, India's space agency, and am developing it
 
 ## Result so far
 
-On two routes of simulated Moon (LuSNAR), with every step tracked:
+On three routes of simulated Moon (LuSNAR), with every step tracked:
 
-| Measure | Moon_1, 261 m | Moon_2, 342 m |
-|---|---|---|
-| Position error at the end, first version | 3.93 m | 2.61 m |
-| **Position error at the end, now** | **1.38 m** (0.53% of the distance) | **1.11 m** (0.33%) |
-| Average position error (RMS), now | 0.65 m | 0.73 m |
-| Direction error at the end, now | 1.00° | 1.46° |
+| Measure | Moon_1, 261 m | Moon_2, 342 m | Moon_3, 256 m |
+|---|---|---|---|
+| **Position error at the end** | **0.82 m** (0.31% of the distance) | **1.34 m** (0.39%) | **1.48 m** (0.58%) |
+| Average position error (RMS) | 0.35 m | 0.70 m | 0.58 m |
+| Direction error at the end | 0.47° | 1.00° | 0.95° |
 
-These are single runs. Over five random seeds the improvement was far larger than the random variation. The method was chosen
-on Moon_1 and then confirmed on Moon_2. The true path is used only for scoring, never by the estimator, and the estimate
-is not stretched or fitted to it. On Moon_2 the direction error grew slightly, from 1.01°.
+The first version ended 3.90 m off on Moon_1 and 2.90 m off on Moon_2. All numbers are averages over five random seeds, measured at
+every fifth photo. The method was developed on Moon_1 and Moon_2, and its last change was confirmed on Moon_3, which had not been
+scored before. The true path is used only for scoring, never by the estimator, and the estimate is not stretched or fitted to it.
+The chart shows one run.
 
 ## How it works
 

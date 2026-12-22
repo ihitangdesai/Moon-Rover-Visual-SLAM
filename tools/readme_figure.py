@@ -1,6 +1,6 @@
-"""Draw the estimated paths beside the true path for the README. python -m tools.readme_figure BASELINE KEYFRAME OUT.svg"""
-import json
+"""Draw the estimated paths beside the true path for the README. python -m tools.readme_figure BASELINE RECORDING OUT.svg"""
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import matplotlib
@@ -11,6 +11,7 @@ import numpy as np
 from tools.live_view import true_path
 from tools.lunar_score import load
 from tools.rotation_sources import chain
+from tools.tilt_score import SEEDS, motions
 
 
 def main(run, new, out):
@@ -18,11 +19,14 @@ def main(run, new, out):
     if any(r['T'] is None for r in rows):
         raise SystemExit('The run has lost steps')
     _, truth = true_path('Moon_1')
-    latest = sorted((json.loads(x) for f in Path(new).glob('poses_*.jsonl') for x in f.read_text().splitlines()), key=lambda r: r['id'])
-    if [r['id'] for r in latest] != list(range(1, len(truth))) or any(r['T'] is None for r in latest):
-        raise SystemExit('The new run is incomplete')
+    # The current method, seed 42, at every 5th frame. A missing file stops this.
+    jobs = [(Path(new)/'step5', i, dict.fromkeys(SEEDS), ['BC']) for i in range(5, len(truth), 5)]
+    with ProcessPoolExecutor(14) as pool:
+        latest = [m[42]['BC'][0] for m in pool.map(motions, jobs, chunksize=2)]
     # Aligned at the first frame only, never fitted.
-    old, ours = (truth[0] @ chain(np.array([r['T'] for r in x])) for x in (rows, latest))
+    old, ours = (truth[0] @ chain(np.array(x)) for x in ([r['T'] for r in rows], latest))
+    last = 5*len(latest)
+    truth, old = truth[:last+1], old[:last+1]
     end = np.linalg.norm(ours[-1][:3, 3]-truth[-1][:3, 3])
     length = np.linalg.norm(np.diff(truth[:, :3, 3], axis=0), axis=1).sum()
     print(f'end error {end:.2f} m over {length:.0f} m')
@@ -33,7 +37,7 @@ def main(run, new, out):
     along = np.r_[0, np.cumsum(np.linalg.norm(np.diff(a, axis=0), axis=1))]
     for ax, axis, title in ((top, 1, 'Seen from above: sideways position (m)'), (side, 2, 'Seen from the side: height (m)')):
         for path, color, name in ((a, '#8a8880', 'True path'), (o, '#eb6834', 'First version'), (b, '#2a78d6', 'Now, from cameras only')):
-            ax.plot(along, path[:, axis], color=color, lw=2, label=name)
+            ax.plot(along[::(len(along)-1)//(len(path)-1)], path[:, axis], color=color, lw=2, label=name)
             ax.plot(along[-1], path[-1, axis], 'o', color=color, ms=7)
         ax.set_facecolor('#fcfcfb')
         ax.set_title(title, loc='left', color='#0b0b0b', fontsize=11)

@@ -32,7 +32,7 @@ explicit loss. It runs the reference estimator in `visual_slam/slam_core.py` wit
 
 ## Known limits
 - Errors add up. Nothing corrects the path over long distances yet.
-- The keyframe version has a small steady tilt. SIFT's position error explains a small part, the rest is open.
+- The keyframe version has a small steady tilt. Correcting SIFT's position error (`enable_precise_upscale`) removed part of it, the rest is open. The baseline keeps the default.
 - The keyframe version is untested on KITTI, where the 2 m limit of the 3D check would reject matches across several frames.
 - Inlier count and pixel error are not a calibrated confidence.
 - About 1.5 to 2 s per frame on Moon images on the development laptop.
