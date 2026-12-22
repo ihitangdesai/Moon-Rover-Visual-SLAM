@@ -132,11 +132,9 @@ class LoopLayer:
             T = np.linalg.inv(self.input[k-1]) @ self.input[k]
             cov = self.drift.edge_covariance(self.input[k], np.linalg.norm(T[:3, 3]))
             graph.add(gtsam.BetweenFactorPose3(k-1, k, gtsam.Pose3(T), gtsam.noiseModel.Gaussian.Covariance(cov)))
-        plain = gtsam.noiseModel.Diagonal.Sigmas(np.r_[np.full(3, np.radians(.3)), np.full(3, .05)])
-        robust = gtsam.noiseModel.Robust.Create(gtsam.noiseModel.mEstimator.Cauchy.Create(1.), plain)
-        for noise in (plain, robust):  # the plain solution is the start of the robust one
-            g = gtsam.NonlinearFactorGraph(graph)
-            for new, old, M, *_ in self.loops:
-                g.add(gtsam.BetweenFactorPose3(old, new, gtsam.Pose3(M), noise))
-            start = gtsam.LevenbergMarquardtOptimizer(g, start).optimize()
+        # No outlier loss: with a large correction it ignored all loops, though they were right (plan, amendment 2).
+        noise = gtsam.noiseModel.Diagonal.Sigmas(np.r_[np.full(3, np.radians(.3)), np.full(3, .05)])
+        for new, old, M, *_ in self.loops:
+            graph.add(gtsam.BetweenFactorPose3(old, new, gtsam.Pose3(M), noise))
+        start = gtsam.LevenbergMarquardtOptimizer(graph, start).optimize()
         return [start.atPose3(k).matrix() for k in range(n)]

@@ -5,7 +5,7 @@
   python -m tools.loop_drive paths OUT DRIVE SEED        path without loops, once per drive and seed
   python -m tools.loop_drive run OUT DRIVE SEED S|G [SIZES]   loops for every size and direction of added drift. Resumes
   python -m tools.loop_drive checks OUT PATHS.npz        known wrong matches, and added steady turn against the drift estimate
-  python -m tools.loop_drive report OUT
+  python -m tools.loop_drive report OUT [S|G|SG]
 """
 import json
 import sys
@@ -321,10 +321,10 @@ def judge(rows, drives):
     return out
 
 
-def report(out):
+def report(out, arms='SG'):
     out = Path(out)
     drives, result = json.loads((out/'drives.json').read_text()), {}
-    for arm in 'SG':
+    for arm in arms:
         rows = {}
         for k in range(len(drives)):
             for seed in SEEDS:

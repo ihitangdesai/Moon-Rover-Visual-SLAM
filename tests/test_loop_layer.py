@@ -99,6 +99,18 @@ class LoopLayerTests(unittest.TestCase):
         self.assertTrue(all(new-old >= 20 for old, new in asked))
         np.testing.assert_allclose(layer.path[0], true[0], atol=1e-12)
 
+    def test_a_large_correction_is_carried_out(self):
+        rng, true = np.random.default_rng(7), np.array([rover(1.25*k, 0, 0) for k in range(105)]+[rover(1.25*k+.6, 0, 0) for k in range(103, -1, -1)])
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(true[:, :3, 3], axis=0), axis=1))]
+        given = true.copy()
+        given[:, 0, 3] += .9*s/s[-1]  # along the drive, where the motions are stiffest
+        loose = DriftModel(MODEL.steady, (2e-8, 3e-7, 5e-7), 5e-4, 3.3e-6)
+        layer = LoopLayer(loose, lambda old, new, *_: (np.linalg.inv(true[old]) @ true[new], 200, True), FOCAL, SIZE)
+        for k in range(len(true)):
+            layer.add(given[k:k+1], ground_points(true[k], rng), search=k > 185)
+        self.assertGreater(len(layer.loops), 10)
+        self.assertLess(np.linalg.norm(layer.path[-1][:3, 3]-true[-1][:3, 3]), .25)
+
     def test_a_wrong_tile_is_rejected_and_the_path_is_untouched(self):
         for tile in ((4.12, 0), (0, -4.12), (4.12, 4.12)):
             _, given, layer, asked = self.drive((.3, -.3), tile=tile)
