@@ -9,7 +9,7 @@ Accuracy first, real time last. Each step gets a plan with a pass mark before it
 | 2b. Better motion estimation | **Done** (accuracy, pipeline) | Confirmed on Moon_1 and Moon_2, and the pipeline gives the same result |
 | 2c. Leftover tilt | **Done** (report) | One cause fixed and confirmed on Moon_3. A small remainder is open |
 | 3. Local map and refinement | **Done** (report) | Position improves, not only pixel error |
-| 4. Loop closure | **Next** | A real revisit is recognised and the path corrected, with no false loop accepted |
+| 4. Loop closure | **In progress** (plan) | A real revisit is recognised and the path corrected, with no false loop accepted |
 | 5. Relocalization | To do | Finds itself again after a forced loss |
 | 6. Integration | To do | One command runs the complete system |
 | 7. Final validation | To do | More Moon sequences, then KITTI 10 once |
@@ -19,7 +19,7 @@ Accuracy first, real time last. Each step gets a plan with a pass mark before it
 **After step 3:** all four Moon paths still end .4 to 1.0 m too low. Moon_1 to 4 are used. Moon_5 and later are unopened.
 
 **Main risks**
-- Loop closure: of the LuSNAR sequences only Moon_5 returns near its start, facing another way. Develop on KITTI 00, 05 and 06.
+- Loop closure: of the LuSNAR sequences only Moon_5 returns near its start, facing another way. Develop on out-and-back drives and KITTI 05 and 06.
 - Loop closure: the simulated ground repeats every 4.12 m, so a wrong place can match perfectly.
 - Loop closure: the keyframe pipeline does not suit KITTI's speed yet (its 3D check drops points that move over 2 m).
 - Reference quality: Moon_1's true path is wrong in one stretch, so others may be too.
