@@ -27,6 +27,7 @@ KITTI is published under a non-commercial licence, so check its terms before sho
 | `E:\LuSNAR_results\moon1_baseline_v1` | Baseline run, 810 MB, checksums |
 | `E:\LuSNAR_results\moon1_rotation_sources_v1` | Step 2a evidence, checksums |
 | `E:\LuSNAR_results\moon1_web_v1` | Site data, can be rebuilt with `tools.export_web` |
+| `E:\LuSNAR_results\loop_closure_v1` | Step 4 evidence: features, pairs, results, checksums |
 | `E:\LuSNAR_results\live` | Live recordings, about .5 MB per frame. Safe to delete when not needed |
 | `E:\moon-rover-slam-backups` | Copies of the git history. `git clone FILE.bundle` restores one |
 | `/home/ihita/projects/kit04_stream_m1_v1` | M1 speed evidence, checksums |
