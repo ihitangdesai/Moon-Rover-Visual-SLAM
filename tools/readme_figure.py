@@ -28,7 +28,8 @@ def main(run, new, out):
     print(f'end error {end:.2f} m over {length:.0f} m')
     plt.rcParams.update({'font.family': 'serif', 'font.size': 11, 'svg.hashsalt': 'readme', 'svg.fonttype': 'path'})
     fig, (top, side) = plt.subplots(2, 1, figsize=(8, 5.6), facecolor='#fcfcfb', sharex=True, height_ratios=(1, 1.25))
-    a, o, b = (p[:, :3, 3]-truth[0, :3, 3] for p in (truth, old, ours))
+    # World axes are forward, right, down, so height is minus z.
+    a, o, b = ((p[:, :3, 3]-truth[0, :3, 3])*[1, 1, -1] for p in (truth, old, ours))
     along = np.r_[0, np.cumsum(np.linalg.norm(np.diff(a, axis=0), axis=1))]
     for ax, axis, title in ((top, 1, 'Seen from above: sideways position (m)'), (side, 2, 'Seen from the side: height (m)')):
         for path, color, name in ((a, '#8a8880', 'True path'), (o, '#eb6834', 'First version'), (b, '#2a78d6', 'Now, from cameras only')):

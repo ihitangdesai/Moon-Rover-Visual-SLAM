@@ -99,7 +99,7 @@ def main(folder, name, out):
         down = (truth[0][:3, :3] @ (P[:, :3, 3]-ref[:, :3, 3]).T)[2]
         t = gap(P)
         base = t if base is None else base
-        result['variants'][k] = v = dict(tilt=float(t.mean()), change=float((t-base).mean()), height_end=float(down[-1]),
+        result['variants'][k] = v = dict(tilt=float(t.mean()), change=float((t-base).mean()), height_end=-float(down[-1]),
                                          end=float(np.linalg.norm(P[-1, :3, 3]-ref[-1, :3, 3])),
                                          end_deg=float(np.degrees(np.linalg.norm(Rotation.from_matrix(E[:3, :3]).as_rotvec()))))
         print(f'{k:17}', ' '.join(f'{a} {b:+.4f}' for a, b in v.items()))

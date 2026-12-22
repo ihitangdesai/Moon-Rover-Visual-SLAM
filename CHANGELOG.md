@@ -3,6 +3,7 @@
 Newest first. Git history has the detail.
 
 ## 2026-12-22
+- **Corrected:** the README chart showed height upside down. The first version climbed and the current one sinks. Error sizes are unchanged.
 - **Code review:** 12 findings fixed, among them safer resuming, a memory guard that cannot hang, and one bad point no longer switching
   off refinement. `live_run` uses the baseline for KITTI until the keyframe method suits its speed.
 - **Automatic tests:** GitHub runs every test on each upload to `dev` or `main`. `pytest` added to the requirements.
