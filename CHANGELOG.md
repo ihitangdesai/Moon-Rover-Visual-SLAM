@@ -3,6 +3,8 @@
 Newest first. Git history has the detail.
 
 ## 2026-12-22
+- **Step 3 confirmed offline:** refining five keyframes together cuts average error 32% on Moon_1 to 3 and 27% on unseen Moon_4.
+- **Found:** the simulated ground repeats every 4.12 m, so many agreeing points can still be a wrong match. Matters for loop closure.
 - **Full pipeline run** with corrected SIFT on Moon_1, Moon_2 and Moon_3, one seed: no lost photo, same motion as the recordings.
 - **Second code review:** 9 findings fixed. Tools now refuse mixed or mislabelled recordings, and the README states its measurement conditions.
 - **Step 2c done:** corrected SIFT positions in the keyframe pipeline, confirmed on Moon_3. Average error .63 to .35 m on Moon_1.
