@@ -12,7 +12,7 @@ def guided_matches(source, target, here, there, radius, ratio=.8, block=256):
     (rows, d, X), (cols, e, Y) = source, target
     if not len(rows) or not len(cols):
         return []
-    a, b = ((P @ T[:3, :3].T+T[:3, 3])[:, :2] for P, T in ((X, here), (Y, there)))
+    a, b = ((P @ T[:3, :3].T+T[:3, 3]-here[:3, 3])[:, :2].astype(np.float32) for P, T in ((X, here), (Y, there)))
     d, e = d.astype(np.float32), e.astype(np.float32)
     near = np.flatnonzero(((a >= b.min(0)-radius) & (a <= b.max(0)+radius)).all(1))
     # Neighbours on the ground go through together, so each block meets only the part of the target around it.

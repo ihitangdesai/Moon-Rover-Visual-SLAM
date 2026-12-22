@@ -1,0 +1,142 @@
+"""Loop closure on top of the keyframe path. See LOOP_CLOSURE_PLAN.md. Not used by the pipeline yet.
+
+Give every keyframe to add(). Until loops are accepted, the path is exactly the one that went in.
+Poses are camera to world in metres, world z vertical: the first pose is the camera on a level rover.
+"""
+from dataclasses import dataclass
+
+import numpy as np
+
+
+@dataclass(frozen=True)
+class Rules:
+    cap: float = 1.5  # m, largest distance between a match and the predicted position
+    most: float = 2.5  # m, no loop is trusted when the drift estimate is larger
+    driven: float = 25.  # m between the two visits
+    share: float = .2  # of the old keyframe's points that the new one should see
+    tries: int = 5
+    points: int = 30
+    agree: int = 3  # different new keyframes, within the last `recent`
+    recent: int = 10
+    apart: float = .5  # m
+    turned: float = 3.  # degrees
+    similar: float = 3.  # same point at most this many times nearer or further
+
+
+def degrees(R):
+    twice_sine = np.linalg.norm([R[2, 1]-R[1, 2], R[0, 2]-R[2, 0], R[1, 0]-R[0, 1]])
+    return float(np.degrees(np.arctan2(twice_sine, np.trace(R)-1)))
+
+
+def seen(X, here, there, focal, size, similar=3.):
+    """Which points X (m, camera frame of pose here) a camera at there also sees, at a similar size. size: width, height."""
+    Y = (X @ here[:3, :3].T+here[:3, 3]-there[:3, 3]) @ there[:3, :3]
+    z = np.where(Y[:, 2] > .3, Y[:, 2], np.nan)
+    with np.errstate(invalid='ignore'):
+        inside = (np.abs(focal*Y[:, 0]/z) < size[0]/2) & (np.abs(focal*Y[:, 1]/z) < size[1]/2)
+    ratio = np.linalg.norm(Y, axis=1)/np.linalg.norm(X, axis=1)
+    return inside & (ratio < similar) & (ratio > 1/similar)
+
+
+class LoopLayer:
+    """measure(old, new, here, there, radius) returns (motion new camera to old camera, points, converged) or None.
+
+    old and new count keyframes from 0. here and there are their predicted poses, radius how far off sideways they may be.
+    """
+
+    def __init__(self, drift, measure, focal, size, rules=Rules(), log=None):
+        self.drift, self.measure, self.focal, self.size, self.rules = drift, measure, focal, size, rules
+        self.input, self.path, self.points = [], [], []
+        self.waiting, self.loops = [], []  # (new, old, motion, step in position, corrected rotation)
+        self.log = log if log is not None else []
+
+    def add(self, window, points, search=True):
+        """window: input poses of the newest keyframes, the last one new. points: its 3D points, m, camera frame. Returns its pose."""
+        first = len(self.input)+1-len(window)
+        if first < 0 or not len(window):
+            raise ValueError('The window must end with one new keyframe')
+        self.input[first:] = [np.array(P, float) for P in window]
+        self.points.append(np.asarray(points, float)[::max(1, len(points)//400)])
+        if not self.loops:
+            self.path = list(self.input)
+        else:
+            self.path[first+1 if first else 0:] = []
+            while len(self.path) < len(self.input):
+                k = len(self.path)
+                self.path.append(self.path[-1] @ np.linalg.inv(self.input[k-1]) @ self.input[k])
+        if search:
+            self._search()
+        return self.path[-1]
+
+    def shortlist(self, worst):
+        """Old keyframes that saw ground the new one sees, best first."""
+        P, r, new = self.path, self.rules, len(self.path)-1
+        p = np.array([T[:3, 3] for T in P])
+        left = np.r_[np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1)[::-1])[::-1], 0]
+        ahead = P[new][:2, 2]/np.linalg.norm(P[new][:2, 2])
+        found = []
+        for old in np.flatnonzero((left >= r.driven) & (worst <= r.most) & (np.linalg.norm(p[:, :2]-p[new, :2], axis=1) < 45)):
+            share, move = 0., min(worst[old], r.cap)
+            for step in ((0, 0), move*ahead, -move*ahead, move*np.array([-ahead[1], ahead[0]]), move*np.array([ahead[1], -ahead[0]])):
+                there = P[new].copy()
+                there[:2, 3] += step
+                share = max(share, float(seen(self.points[old], P[old], there, self.focal, self.size, r.similar).mean()))
+            if share >= r.share:
+                found.append((share, int(old)))
+        return [old for _, old in sorted(found, key=lambda x: (-x[0], x[1]))[:r.tries]]
+
+    def _search(self):
+        r, new = self.rules, len(self.path)-1
+        worst = self.drift.worst(self.path)
+        for old in self.shortlist(worst):
+            limit = min(worst[old], r.cap)
+            got = self.measure(old, new, self.path[old], self.path[new], limit)
+            note = dict(new=new, old=old, worst=float(worst[old]), off=None, passed=False)
+            self.log.append(note)
+            if got is None or got[1] < r.points or not got[2]:
+                continue
+            there = self.path[old] @ got[0]
+            step = there[:3, 3]-self.path[new][:3, 3]
+            note.update(off=float(np.linalg.norm(step[:2])), points=int(got[1]))
+            if note['off'] > limit:
+                continue
+            note['passed'] = True
+            self._take((new, old, got[0], step, there[:3, :3] @ self.path[new][:3, :3].T))
+            return
+
+    def _take(self, one):
+        r = self.rules
+        if self.loops:
+            self.loops.append(one)
+        else:
+            self.waiting = [w for w in self.waiting if one[0]-w[0] < r.recent]+[one]
+            fits = lambda a, b: np.linalg.norm(a[3]-b[3]) <= r.apart and degrees(a[4] @ b[4].T) <= r.turned
+            group = [one]
+            for w in self.waiting[-2::-1]:
+                if all(fits(w, g) for g in group):
+                    group.append(w)
+            if len(group) < r.agree:
+                return
+            self.loops, self.waiting = sorted(group, key=lambda x: x[0]), []
+        self.path = self._solve()
+
+    def _solve(self):
+        """The path that best fits all motions and loops. The first pose is held."""
+        import gtsam
+        n = len(self.input)
+        graph, start = gtsam.NonlinearFactorGraph(), gtsam.Values()
+        graph.add(gtsam.NonlinearEqualityPose3(0, gtsam.Pose3(self.path[0])))
+        for k in range(n):
+            start.insert(k, gtsam.Pose3(self.path[k]))
+        for k in range(1, n):
+            T = np.linalg.inv(self.input[k-1]) @ self.input[k]
+            cov = self.drift.edge_covariance(self.input[k], np.linalg.norm(T[:3, 3]))
+            graph.add(gtsam.BetweenFactorPose3(k-1, k, gtsam.Pose3(T), gtsam.noiseModel.Gaussian.Covariance(cov)))
+        plain = gtsam.noiseModel.Diagonal.Sigmas(np.r_[np.full(3, np.radians(.3)), np.full(3, .05)])
+        robust = gtsam.noiseModel.Robust.Create(gtsam.noiseModel.mEstimator.Cauchy.Create(1.), plain)
+        for noise in (plain, robust):  # the plain solution is the start of the robust one
+            g = gtsam.NonlinearFactorGraph(graph)
+            for new, old, M, *_ in self.loops:
+                g.add(gtsam.BetweenFactorPose3(old, new, gtsam.Pose3(M), noise))
+            start = gtsam.LevenbergMarquardtOptimizer(g, start).optimize()
+        return [start.atPose3(k).matrix() for k in range(n)]
