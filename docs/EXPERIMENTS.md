@@ -5,7 +5,7 @@ Newest first within each group. Short outcomes. The full reports are not in this
 ## Lunar, current pipeline
 | Study | Outcome |
 |---|---|
-| Pipeline integration | Running |
+| Pipeline integration | Same accuracy as offline on all 2689 steps, about 10% faster |
 | Better motion | Confirmed. End error 3.90 to 1.37 m on Moon_1, 2.90 to 1.19 m on Moon_2. Tilt not fully solved |
 | Rotation error | Reference wrong in frames 117-130. A small tilt bias in VO is likely |
 | Moon_1 baseline | 1093 of 1093 steps, 3.93 m off after 261 m |

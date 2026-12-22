@@ -2,6 +2,7 @@
 
   python -m tools.live_run Moon_1 0 200
   python -m tools.live_run KITTI_04 0 40
+  python -m tools.live_run Moon_1 0 200 baseline     the earlier frame-to-frame version
 
 Saves nothing but the live recording. Never opens a true path. KITTI 10 is held out and refused.
 """
@@ -14,11 +15,12 @@ from tools.live_view import KITTI, LUSNAR, LiveView
 from tools.lunar_run import LEFT, RIGHT
 from tools.stream_replay import quiet
 from tools.viewdata import watch
+from visual_slam.keyframe_vo import KeyframeStereoVO
 from visual_slam.streaming import StreamingStereoVO
 
 
-def main(name, first, last):
-    first, last = int(first), int(last)
+def main(name, first, last, method='keyframe'):
+    first, last, Pipeline = int(first), int(last), dict(keyframe=KeyframeStereoVO, baseline=StreamingStereoVO)[method]
     if name.startswith('KITTI_'):
         if name[6:] == '10':
             raise SystemExit('KITTI 10 is held out')
@@ -34,7 +36,7 @@ def main(name, first, last):
     if len(frames) != last-first+1:
         raise SystemExit(f'{name} does not have frames {first} to {last}')
     cv.setNumThreads(1)
-    vo = quiet(StreamingStereoVO, *cameras, workers=16, output_dir='/tmp/claude-1000/live_vo',
+    vo = quiet(Pipeline, *cameras, workers=16, output_dir='/tmp/claude-1000/live_vo',
                triangulation_backend='manual')
     seen, live = watch(vo.core), None
     for i, (stamp, files) in enumerate(frames, first):

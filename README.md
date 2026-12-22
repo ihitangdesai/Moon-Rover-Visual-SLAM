@@ -9,18 +9,18 @@ project as a research intern at ISRO, India's space agency, and am developing it
 
 ## Result so far
 
-On 261 m of simulated Moon (LuSNAR, sequence Moon_1):
+On two routes of simulated Moon (LuSNAR), with every step tracked:
 
-| Measure | Value |
-|---|---|
-| Steps tracked | **1093 of 1093** |
-| Position error at the end | **3.93 m** (1.50% of the distance) |
-| Average position error (RMS) | 1.63 m |
-| Direction error at the end | 3.23° |
+| Measure | Moon_1, 261 m | Moon_2, 342 m |
+|---|---|---|
+| Position error at the end, first version | 3.93 m | 2.61 m |
+| **Position error at the end, now** | **1.38 m** (0.53% of the distance) | **1.11 m** (0.33%) |
+| Average position error (RMS), now | 0.65 m | 0.73 m |
+| Direction error at the end, now | 1.00° | 1.46° |
 
-This is one sequence and one random seed. The true path is used only for scoring, never by the estimator, and the
-estimate is not stretched or fitted to it. Most of the remaining error is in height, which is what the current step
-targets.
+These are single runs. Over five random seeds the improvement was far larger than the random variation. The method was chosen
+on Moon_1 and then confirmed on Moon_2. The true path is used only for scoring, never by the estimator, and the estimate
+is not stretched or fitted to it. On Moon_2 the direction error grew slightly, from 1.01°.
 
 ## How it works
 
@@ -28,8 +28,8 @@ targets.
 flowchart LR
     A[Left and right photo] --> B[Find the same points<br/>in both photos]
     B --> C[Work out how far<br/>away they are]
-    C --> D[Find them again<br/>in the next photo]
-    D --> E[Work out how<br/>the rover moved]
+    C --> D[Match them to<br/>a recent key photo]
+    D --> E[Work out the motion<br/>from all four photos]
     E --> F[Path and 3D map]
 ```
 
@@ -43,7 +43,7 @@ speed last. [Full architecture](docs/ARCHITECTURE.md)
 |---|---|
 | Motion from two cameras (stereo visual odometry) | ✅ Working |
 | 3D map for display | ✅ Working |
-| Reducing a small, steady tilt error | 🔬 In progress |
+| Removing a small leftover tilt error | 🔬 In progress |
 | Refinement of path and map (bundle adjustment) | ⚠️ Built, but off: it made position worse |
 | Loop closure: recognising a place and correcting the path | ⬜ Not working yet |
 | Finding itself again after getting lost | ⬜ Planned |
@@ -78,7 +78,7 @@ The datasets are not included. [Which ones, and where they go](docs/DATA.md)
 
 | Path | Contents |
 |---|---|
-| `visual_slam/` | The estimator. Start at `streaming.py` |
+| `visual_slam/` | The estimator. Start at `keyframe_vo.py` |
 | `tools/` | Runners, scoring and diagnosis |
 | `tests/` | Automated tests |
 | `web/`, `live/` | Project site, and the live view of a running pipeline |

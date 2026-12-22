@@ -1,7 +1,11 @@
 # Architecture
 
 ## From photos to a path
-Entry point: `StreamingStereoVO.push()` in `visual_slam/streaming.py`. It takes one stereo pair and returns one pose or an
+Entry point: `KeyframeStereoVO.push()` in `visual_slam/keyframe_vo.py`. It measures each frame against a keyframe, renewed every 5 frames,
+leaves out stereo pairs more than 1.5 px off the common row, and refines PnP on all four images (`stereo_motion.py`). If the keyframe
+fails, the previous frame is tried once. The table describes the shared steps and the earlier baseline.
+
+Baseline: `StreamingStereoVO.push()` in `visual_slam/streaming.py`. It takes one stereo pair and returns one pose or an
 explicit loss. It runs the reference estimator in `visual_slam/slam_core.py` with parallel versions of the slow parts.
 
 | Step | What happens | Code | Settings that matter |
@@ -14,7 +18,7 @@ explicit loss. It runs the reference estimator in `visual_slam/slam_core.py` wit
 | 6. Motion | PnP with RANSAC: previous 3D points to current left pixels | `slam_core.py` | 8 px, 1000 trials, at least half must agree |
 | 7. Path | Each motion multiplies the last pose | `slam_core.py` | none |
 
-- PnP is used unless its inlier count is at most 80% of the direct 3D alignment (Kabsch). All 1093 baseline steps used PnP.
+- **Baseline only:** PnP is used unless its inlier count is at most 80% of the direct 3D alignment (Kabsch). All 1093 baseline steps used PnP.
 - **Recovery** (`pnp_recovery`, on in streaming): if step 5 rejects everything, PnP tries the points from before that check.
 - **After a loss** the pose is `None`, and a new segment starts with no claimed relation to the old one.
 - **Repeatable:** the random seed is fixed per step, so an edge depends only on its two frames.
@@ -28,9 +32,7 @@ explicit loss. It runs the reference estimator in `visual_slam/slam_core.py` wit
 
 ## Known limits
 - Errors add up. Nothing corrects the path over long distances yet.
-- PnP treats the 3D points as exact and equally good, though far points are much less certain (Phase 5A).
-- The stereo row limit is loose. Correct matches lie on the same row, yet 2.3% of matches in 28 sampled Moon_1 frames were more than 1.5 px
-  off. PnP ignores many bad points, but this has not been tested as a drift source.
+- The keyframe version has a small steady tilt whose cause is unknown.
 - Inlier count and pixel error are not a calibrated confidence.
 - About 1.5 to 2 s per frame on Moon images on the development laptop.
 

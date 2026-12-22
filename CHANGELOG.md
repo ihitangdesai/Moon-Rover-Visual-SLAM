@@ -3,7 +3,7 @@
 Newest first. Git history has the detail.
 
 ## 2026-12-22
-- **Keyframe pipeline:** `visual_slam/keyframe_vo.py` brings the confirmed motion method into streaming. Full runs pending.
+- **Keyframe pipeline:** `visual_slam/keyframe_vo.py` brings the confirmed motion method into streaming, with the same accuracy. Now the default for `live_run`.
 - **Step 2b confirmed:** strict rows, four-photo refinement and 5-frame steps cut position error on Moon_1 and Moon_2. Offline so far.
 
 ## 2026-12-21
