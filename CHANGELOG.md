@@ -3,6 +3,7 @@
 Newest first. Git history has the detail.
 
 ## 2026-12-22
+- **Full pipeline run** with corrected SIFT on Moon_1, Moon_2 and Moon_3, one seed: no lost photo, same motion as the recordings.
 - **Second code review:** 9 findings fixed. Tools now refuse mixed or mislabelled recordings, and the README states its measurement conditions.
 - **Step 2c done:** corrected SIFT positions in the keyframe pipeline, confirmed on Moon_3. Average error .63 to .35 m on Moon_1.
 - **Corrected:** the README chart showed height upside down. The first version climbed and the current one sinks. Error sizes are unchanged.

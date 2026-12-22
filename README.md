@@ -24,7 +24,10 @@ photo, ended 3.90 m off on Moon_1 and 2.90 m off on Moon_2.
 
 The method was developed on Moon_1 and Moon_2, and its last change was confirmed on Moon_3, which had not been scored before. That change
 lowered the average error on all three routes, but made the end position on Moon_2 slightly worse, from 1.19 to 1.34 m. The table
-comes from recorded matches. The live pipeline gives the same motion on the short sections checked so far, and a full run is still to come. The true path is used only for scoring, never by the estimator, and the estimate is not stretched or fitted to it.
+comes from recorded matches. The full pipeline was then run on all three routes with one seed. It tracked every photo and gave the same
+motion as the recordings.
+
+The true path is used only for scoring, never by the estimator, and the estimate is not stretched or fitted to it.
 The chart shows one run.
 
 ## How it works
