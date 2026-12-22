@@ -9,28 +9,16 @@ from pathlib import Path
 
 import numpy as np
 
-from tools.live_view import LUSNAR, true_path
 from tools.lunar_score import angle, rms
+from tools.recordings import photo_poses, require
 from tools.rotation_sources import chain
 from tools.tilt_score import SEEDS, motions
 
 
-def poses_at(photos, times, poses):
-    """True poses matched to photos by time. Rows can be repeated in the file, so counting rows is not safe."""
-    photos, times = np.asarray(photos), np.asarray(times)
-    at = np.abs(times[None]-photos[:, None]).argmin(1)
-    if np.abs(times[at]-photos).max() > 1000:
-        raise ValueError('A photo has no true pose')
-    for i in np.flatnonzero(np.bincount(np.unique(times, return_inverse=True)[1]) > 1):
-        same = poses[times == np.unique(times)[i]]
-        if np.abs(same-same[0]).max() > 1e-3:
-            raise ValueError('Repeated true poses disagree')
-    return poses[at]
-
-
 def main(name, q, p, out):
-    photos = sorted(int(f.stem) for f in (LUSNAR/name/'image0/color').glob('*.png'))
-    truth = poses_at(photos, *true_path(name))[::5]
+    require(q, name, 'default')
+    require(p, name, 'precise')
+    truth = photo_poses(name)[::5]
     ref = np.linalg.inv(truth[0]) @ truth
     result = {}
     with ProcessPoolExecutor(15) as pool:

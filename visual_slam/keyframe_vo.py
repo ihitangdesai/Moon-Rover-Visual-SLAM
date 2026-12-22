@@ -16,7 +16,7 @@ from visual_slam.streaming import FastStereoVO, PoseEstimate
 class PreciseStereoVO(FastStereoVO):
     """FastStereoVO with a row check before PnP and four-image refinement after it."""
 
-    def __init__(self, left, right, row_limit=1.5, **kwargs):
+    def __init__(self, left, right, row_limit=1.5, precise_sift=True, **kwargs):
         super().__init__(left, right, **kwargs)
         K, C = self.camera_matrix, np.asarray(self.right_camera.C, float)/1000
         same = all(np.allclose(getattr(self.left_camera, k), getattr(self.right_camera, k)) for k in 'AHV')
@@ -26,11 +26,12 @@ class PreciseStereoVO(FastStereoVO):
         self.camera = float(K[0, 0]), (float(K[0, 2]), float(K[1, 2])), float(C[0])
         self.row_limit = row_limit
         self.right_pixels = None
-        # OpenCV's default places features .25 px off, and up to .5 px off in the tilted views. This setting removes it.
-        old = self.asift.detector
-        self.asift.detector = cv.SIFT_create(
-            nfeatures=old.getNFeatures(), nOctaveLayers=old.getNOctaveLayers(), contrastThreshold=old.getContrastThreshold(),
-            edgeThreshold=old.getEdgeThreshold(), sigma=old.getSigma(), enable_precise_upscale=True)
+        if precise_sift:
+            # OpenCV's default places features .25 px off, and up to .5 px off in the tilted views. This removes it.
+            old = self.asift.detector
+            self.asift.detector = cv.SIFT_create(
+                nfeatures=old.getNFeatures(), nOctaveLayers=old.getNOctaveLayers(), contrastThreshold=old.getContrastThreshold(),
+                edgeThreshold=old.getEdgeThreshold(), sigma=old.getSigma(), enable_precise_upscale=True)
 
     def process_frame_pair(self, *images, measurements=None, **kwargs):
         if measurements is None:

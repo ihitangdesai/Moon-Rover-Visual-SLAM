@@ -19,9 +19,12 @@ On three routes of simulated Moon (LuSNAR), with every step tracked:
 | Average position error (RMS) | 0.35 m | 0.70 m | 0.58 m |
 | Direction error at the end | 0.47° | 1.00° | 0.95° |
 
-The first version ended 3.90 m off on Moon_1 and 2.90 m off on Moon_2. All numbers are averages over five random seeds, measured at
-every fifth photo. The method was developed on Moon_1 and Moon_2, and its last change was confirmed on Moon_3, which had not been
-scored before. The true path is used only for scoring, never by the estimator, and the estimate is not stretched or fitted to it.
+All numbers are averages over five random seeds. The table is measured at every fifth photo. The first version, measured from photo to
+photo, ended 3.90 m off on Moon_1 and 2.90 m off on Moon_2.
+
+The method was developed on Moon_1 and Moon_2, and its last change was confirmed on Moon_3, which had not been scored before. That change
+lowered the average error on all three routes, but made the end position on Moon_2 slightly worse, from 1.19 to 1.34 m. The table
+comes from recorded matches. The live pipeline gives the same motion on the short sections checked so far, and a full run is still to come. The true path is used only for scoring, never by the estimator, and the estimate is not stretched or fitted to it.
 The chart shows one run.
 
 ## How it works

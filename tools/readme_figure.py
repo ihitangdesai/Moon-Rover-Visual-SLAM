@@ -10,11 +10,13 @@ import numpy as np
 
 from tools.live_view import true_path
 from tools.lunar_score import load
+from tools.recordings import require
 from tools.rotation_sources import chain
 from tools.tilt_score import SEEDS, motions
 
 
 def main(run, new, out):
+    require(new, 'Moon_1', 'precise')
     rows = load(Path(run))
     if any(r['T'] is None for r in rows):
         raise SystemExit('The run has lost steps')

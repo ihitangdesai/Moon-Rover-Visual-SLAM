@@ -9,8 +9,9 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from tools.leftover_tilt import DEPTHS, solve
-from tools.live_view import LUSNAR, true_path
+from tools.live_view import LUSNAR
 from tools.lunar_score import angle, rms
+from tools.recordings import photo_poses
 from tools.rotation_sources import chain
 from tools.tilt_score import ROW, pnp
 from visual_slam.patch_align import align_four
@@ -25,6 +26,8 @@ def step(job):
         o = z['obs42'].astype(float)
     o = o[(np.abs(o[:, 1]-o[:, 3]) <= ROW) & (np.abs(o[:, 5]-o[:, 7]) <= ROW)]
     T0, ids = pnp(o)
+    if T0 is None:
+        raise ValueError(f'No motion for frame {i}: the path cannot be chained')
     o = o[ids]
     images = [cv.imread(str(LUSNAR/name/k/'color'/files[j]), cv.IMREAD_GRAYSCALE) for j in (i-5, i) for k in ('image0', 'image1')]
     n, good = align_four(images, o)
@@ -46,7 +49,7 @@ def main(folder, name, gaps, out):
         rows = list(pool.map(step, [(Path(folder), name, files, i) for i in range(5, last+1, 5)]))
     with np.load(gaps) as z:
         ij, R = z['ij'], z['R']
-    truth = true_path(name)[1][::5]
+    truth = photo_poses(name)[::5]
     ref = np.linalg.inv(truth[0]) @ truth
     print(f'{name}: matches kept {sum(r[3] for r in rows)} of {sum(r[2] for r in rows)}, fewest {min(r[3] for r in rows)}, '
           f'steps left unaligned {sum(not r[4] for r in rows)}')

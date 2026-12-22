@@ -8,7 +8,8 @@ import cv2 as cv
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from tools.live_view import LUSNAR, true_path
+from tools.live_view import LUSNAR
+from tools.recordings import photo_poses
 from tools.rotation_sources import chain
 from tools.tilt_score import CAMERA, GAP, ROW, long_gap, pnp
 from visual_slam.stereo_motion import _project, refine, triangulate
@@ -36,6 +37,8 @@ def step(job):
         o = z['obs42'].astype(float)
     o = o[(np.abs(o[:, 1]-o[:, 3]) <= ROW) & (np.abs(o[:, 5]-o[:, 7]) <= ROW)]
     T0, ids = pnp(o)
+    if T0 is None:
+        raise ValueError(f'No motion for frame {i}: the path cannot be chained')
     o = o[ids]
     T = solve(o, T0)
     X = triangulate(o[:, :4], F, C, B)
@@ -84,7 +87,7 @@ def main(folder, name, out):
             np.savez(cache, ij=[p[:2] for p in pairs], R=[p[2] for p in pairs])
     with np.load(cache) as z:
         ij, R = z['ij'], z['R']
-    truth = true_path(name)[1][::5]
+    truth = photo_poses(name)[::5]
     ref = np.linalg.inv(truth[0]) @ truth
     gap = lambda P: np.array([Rotation.from_matrix(r.T @ P[i//5][:3, :3].T @ P[j//5][:3, :3]).as_rotvec(degrees=True)[0]
                               for (i, j), r in zip(ij, R)])

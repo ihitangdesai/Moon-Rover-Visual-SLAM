@@ -9,7 +9,7 @@ setup(
     python_requires=">=3.8",
     install_requires=[
         "numpy>=1.22",
-        "opencv-python>=4.5",
+        "opencv-python>=4.12",
         "scikit-learn>=1.0",
         "scipy>=1.7",
         "matplotlib>=3.5",

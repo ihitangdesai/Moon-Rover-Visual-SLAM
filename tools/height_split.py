@@ -11,7 +11,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from tools.leftover_tilt import solve
-from tools.live_view import true_path
+from tools.recordings import photo_poses
 from tools.rotation_sources import chain
 from tools.tilt_score import ROW, pnp
 
@@ -21,11 +21,13 @@ def step(job):
         o = z['obs42'].astype(float)
     o = o[(np.abs(o[:, 1]-o[:, 3]) <= ROW) & (np.abs(o[:, 5]-o[:, 7]) <= ROW)]
     T, ids = pnp(o)
+    if T is None:
+        raise ValueError(f'No motion for {job}: the path cannot be chained')
     return solve(o[ids], T)
 
 
 def main(folder, name):
-    G = true_path(name)[1][::5]
+    G = photo_poses(name)[::5]
     with ProcessPoolExecutor(14) as pool:
         T = np.array(list(pool.map(step, [Path(folder)/f'step5/{5*i:04}.npz' for i in range(1, len(G))], chunksize=4)))
     ref = np.linalg.inv(G[:-1]) @ G[1:]

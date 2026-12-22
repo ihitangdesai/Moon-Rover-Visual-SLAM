@@ -1,6 +1,6 @@
 """Run KeyframeStereoVO over part of a LuSNAR sequence. Never opens a true path.
 
-  python -m tools.keyframe_run OUT Moon_1 FIRST LAST [live] [WORKERS]
+  python -m tools.keyframe_run OUT Moon_1 FIRST LAST [live] [WORKERS] [precise|default]
 
 FIRST must be divisible by 5, so that parts share the keyframes of one continuous run. The same command resumes.
 """
@@ -12,6 +12,7 @@ import cv2 as cv
 
 from tools.live_view import LUSNAR, LiveView
 from tools.lunar_run import LEFT, RIGHT
+from tools.recordings import check_settings
 from tools.stream_replay import quiet
 from tools.viewdata import watch
 from visual_slam.keyframe_vo import KeyframeStereoVO
@@ -29,12 +30,13 @@ def finished(file, first):
     return first+len(lines)
 
 
-def main(out, name, first, last, live='', workers=4):
+def main(out, name, first, last, live='', workers=4, detector='precise'):
     first, last, out = int(first), int(last), Path(out)
-    if first % 5:
-        raise SystemExit('FIRST must be divisible by 5')
+    if first % 5 or detector not in ('precise', 'default'):
+        raise SystemExit(__doc__)
     cv.setNumThreads(1)
     out.mkdir(parents=True, exist_ok=True)
+    check_settings(out, dict(name=name, detector=detector, seed=42), 'poses_*.jsonl')
     file = out/f'poses_{first:04}.jsonl'
     if file.exists() and file.read_bytes().count(b'\n') == last-first:
         print('already complete', first, last)
@@ -43,7 +45,7 @@ def main(out, name, first, last, live='', workers=4):
     root = LUSNAR/name
     names = sorted(p.name for p in (root/'image0/color').glob('*.png'))
     vo = quiet(KeyframeStereoVO, LEFT, RIGHT, workers=int(workers), output_dir='/tmp/claude-1000/keyframe_vo',
-               triangulation_backend='manual')
+               triangulation_backend='manual', precise_sift=detector == 'precise')
     seen = watch(vo.core)
     view = LiveView(vo, seen, name, begin, last, (1024, 1024), 610.17784, .31, 20) if live else None
     with file.open('a') as log:

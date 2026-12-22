@@ -5,7 +5,6 @@
 FIRST must be divisible by 5. The same command resumes.
 """
 import json
-import os
 import sys
 import time
 from pathlib import Path
@@ -15,21 +14,9 @@ import cv2 as cv
 import numpy as np
 
 from tools.live_view import LUSNAR, LiveView
+from tools.recordings import check_settings
 from tools.stream_replay import quiet
 from tools.tilt_record import STEP, Recorder
-
-
-def check_settings(out, settings):
-    """One recording per folder. Parts start together, so the file must appear complete or not at all."""
-    note = out/'settings.json'
-    if not note.exists():
-        if any((out/'step5').glob('*.json')) and not note.exists():
-            raise SystemExit(f'{out} holds a recording without settings')
-        new = out/f'settings.{os.getpid()}.tmp'
-        new.write_text(json.dumps(settings))
-        new.replace(note)
-    if json.loads(note.read_text()) != settings:
-        raise SystemExit(f'{out} holds a recording with other settings')
 
 
 def main(out, name, first, last, detector, seeds, live=''):

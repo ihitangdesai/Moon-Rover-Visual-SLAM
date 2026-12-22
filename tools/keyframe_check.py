@@ -6,8 +6,8 @@ from pathlib import Path
 
 import numpy as np
 
-from tools.live_view import true_path
 from tools.lunar_score import angle, rms
+from tools.recordings import photo_poses, require
 from tools.rotation_sources import chain
 from tools.tilt_score import SEEDS, motions
 
@@ -21,7 +21,9 @@ def error(C, truth):
 def main(run, recording, name, out=''):
     rows = sorted((json.loads(x) for f in Path(run).glob('poses_*.jsonl') for x in f.read_text().splitlines()),
                   key=lambda r: r['id'])
-    _, truth = true_path(name)
+    note = Path(run)/'settings.json'  # runs from before this file used the default detector
+    require(recording, name, json.loads(note.read_text())['detector'] if note.exists() else 'default')
+    truth = photo_poses(name)
     last = len(truth)-1
     if [r['id'] for r in rows] != list(range(1, last+1)):
         raise SystemExit(f'Incomplete run: {len(rows)} of {last} frames')
@@ -31,9 +33,7 @@ def main(run, recording, name, out=''):
                   latency_median=float(np.median([r['latency'] for r in rows])))
     if not lost:
         C = chain(np.array([r['T'] for r in rows]))
-        kept = {(r['target'], r['seed']): r['T'] for f in Path(recording).glob('edges_*.jsonl')
-                for r in map(json.loads, f.read_text().splitlines()) if r['step'] == 5}
-        jobs = [(Path(recording)/'step5', i, {s: kept[i, s] for s in SEEDS}, ['DBC']) for i in range(5, last+1, 5)]
+        jobs = [(Path(recording)/'step5', i, dict.fromkeys(SEEDS), ['DBC']) for i in range(5, last+1, 5)]
         with ProcessPoolExecutor(14) as pool:
             offline = np.array([m[42]['DBC'][0] for m in pool.map(motions, jobs, chunksize=4)])
         keys = C[::5]
