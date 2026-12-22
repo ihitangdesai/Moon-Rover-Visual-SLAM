@@ -111,6 +111,23 @@ class LoopLayerTests(unittest.TestCase):
         self.assertGreater(len(layer.loops), 10)
         self.assertLess(np.linalg.norm(layer.path[-1][:3, 3]-true[-1][:3, 3]), .25)
 
+    def test_a_single_wrong_match_is_refused_after_good_loops(self):
+        rng, true = np.random.default_rng(8), square()
+        wrong = len(true)-2
+
+        def measure(old, new, *_):
+            at = true[new].copy()
+            at[0, 3] += .7*(new == wrong)
+            return np.linalg.inv(true[old]) @ at, 40, True
+        layer = LoopLayer(DriftModel(tuple(8*x for x in MODEL.steady), MODEL.walk, MODEL.length, MODEL.position), measure, FOCAL, SIZE)
+        for k in range(len(true)):
+            layer.add(true[k:k+1], ground_points(true[k], rng))
+        self.assertTrue(any(n['new'] == wrong and n['passed'] for n in layer.log))  # near enough for the distance rule
+        self.assertGreater(len(layer.loops), 3)
+        self.assertNotIn(wrong, [x[0] for x in layer.loops])
+        self.assertIn(len(true)-1, [x[0] for x in layer.loops])
+        self.assertLess(np.linalg.norm(np.array(layer.path)[:, :3, 3]-true[:, :3, 3], axis=1).max(), .01)
+
     def test_a_wrong_tile_is_rejected_and_the_path_is_untouched(self):
         for tile in ((4.12, 0), (0, -4.12), (4.12, 4.12)):
             _, given, layer, asked = self.drive((.3, -.3), tile=tile)

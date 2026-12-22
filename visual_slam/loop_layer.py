@@ -47,7 +47,7 @@ class LoopLayer:
     def __init__(self, drift, measure, focal, size, rules=Rules(), log=None):
         self.drift, self.measure, self.focal, self.size, self.rules = drift, measure, focal, size, rules
         self.input, self.path, self.points = [], [], []
-        self.waiting, self.loops = [], []  # (new, old, motion, step in position, corrected rotation)
+        self.waiting, self.loops = [], []  # (new, old, motion new camera to old camera)
         self.log = log if log is not None else []
 
     def add(self, window, points, search=True):
@@ -101,23 +101,28 @@ class LoopLayer:
             if note['off'] > limit:
                 continue
             note['passed'] = True
-            self._take((new, old, got[0], step, there[:3, :3] @ self.path[new][:3, :3].T))
+            self._take((new, old, got[0]))
             return
 
+    def _correction(self, new, old, M):
+        """What a match asks for: step in position and turn of the new keyframe, on the path without loops."""
+        there = self.input[old] @ M
+        return there[:3, 3]-self.input[new][:3, 3], there[:3, :3] @ self.input[new][:3, :3].T
+
     def _take(self, one):
+        """Accept a match only together with two other recent ones that ask for the same correction."""
         r = self.rules
-        if self.loops:
-            self.loops.append(one)
-        else:
-            self.waiting = [w for w in self.waiting if one[0]-w[0] < r.recent]+[one]
-            fits = lambda a, b: np.linalg.norm(a[3]-b[3]) <= r.apart and degrees(a[4] @ b[4].T) <= r.turned
-            group = [one]
-            for w in self.waiting[-2::-1]:
-                if all(fits(w, g) for g in group):
-                    group.append(w)
-            if len(group) < r.agree:
-                return
-            self.loops, self.waiting = sorted(group, key=lambda x: x[0]), []
+        self.waiting = [w for w in self.waiting if one[0]-w[0] < r.recent]+[one]
+        asks = [self._correction(*w) for w in self.waiting]
+        fits = lambda a, b: np.linalg.norm(a[0]-b[0]) <= r.apart and degrees(a[1] @ b[1].T) <= r.turned
+        group = [len(asks)-1]
+        for k in range(len(asks)-2, -1, -1):
+            if all(fits(asks[k], asks[g]) for g in group):
+                group.append(k)
+        if len(group) < r.agree:
+            return
+        known = {x[:2] for x in self.loops}
+        self.loops = sorted(self.loops+[self.waiting[g] for g in group if self.waiting[g][:2] not in known], key=lambda x: x[0])
         self.path = self._solve()
 
     def _solve(self):
