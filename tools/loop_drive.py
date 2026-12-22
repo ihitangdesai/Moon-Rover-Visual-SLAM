@@ -2,6 +2,7 @@
 
   python -m tools.loop_drive plan OUT                    six drives. Opens the true paths of Moon_2 to 4
   python -m tools.loop_drive record OUT PART PARTS       motions on the way back, from saved features. Resumes
+  python -m tools.loop_drive paths OUT DRIVE SEED        path without loops, once per drive and seed
   python -m tools.loop_drive run OUT DRIVE SEED S|G [SIZES]   loops for every size and direction of added drift. Resumes
   python -m tools.loop_drive checks OUT PATHS.npz        known wrong matches, and added steady turn against the drift estimate
   python -m tools.loop_drive report OUT
@@ -100,8 +101,12 @@ def record(out, part, parts):
 
 
 def windows(out, k, d, seed):
-    """Path of version W over the drive: the poses of the window after each keyframe, on a level start."""
+    """Path of version W over the drive: the poses of the window after each keyframe, on a level start. Saved once."""
     from tools.window_score import drive, match
+    file = Path(out)/'paths'/f'{k}_{seed}.npz'
+    if file.exists():
+        with np.load(file) as z:
+            return [w[:n] for w, n in zip(z['windows'], z['lengths'])]
     edges, kept = {}, []
     for i in range(1, len(d['photos'])):
         for g in (1, 2, 3):
@@ -111,7 +116,19 @@ def windows(out, k, d, seed):
     _, _, note = drive(edges, len(d['photos']), 'W', lambda w: kept.append(start @ w))
     if note['lost']:
         raise SystemExit(f'Drive {k} seed {seed} lost keyframe {note["lost"]}')
-    return [start[None]]+kept
+    kept = [start[None]]+kept
+    full = np.zeros((len(kept), max(map(len, kept)), 4, 4))
+    for w, row in zip(kept, full):
+        row[:len(w)] = w
+    file.parent.mkdir(exist_ok=True)
+    np.savez(file.with_suffix('.tmp.npz'), windows=full, lengths=[len(w) for w in kept], not_converged=note['kept'])
+    file.with_suffix('.tmp.npz').replace(file)
+    return kept
+
+
+def paths(out, k, seed):
+    windows(out, int(k), json.loads((Path(out)/'drives.json').read_text())[int(k)], int(seed))
+    print('done', k, seed)
 
 
 class Matcher:
@@ -319,4 +336,4 @@ def report(out):
 
 
 if __name__ == '__main__':
-    dict(plan=plan, record=record, run=run, checks=checks, report=report)[sys.argv[1]](*sys.argv[2:])
+    dict(plan=plan, record=record, paths=paths, run=run, checks=checks, report=report)[sys.argv[1]](*sys.argv[2:])
