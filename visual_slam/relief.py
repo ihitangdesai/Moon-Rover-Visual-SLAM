@@ -105,22 +105,22 @@ class Patches:
         for name in STORED:
             setattr(self, name, getattr(self, name)[which])
 
-    def find(self, image, W, right, which, run=map, block=96):
+    def find(self, image, W, right, which, block=96):
         """Pixel of every patch in another photo, whether it was found, and the likeness.
 
         image: from enlarge(). W: this left camera to the other left camera. right: the photo is the right one of its pair.
-        which: patches to look for. run: map, or the map of a thread pool. The result is the same.
+        which: patches to look for.
         """
         n = len(self.at)
         place, found, alike, ids = np.full((n, 2), np.nan), np.zeros(n, bool), np.zeros(n), np.flatnonzero(which)
         parts = [ids[k:k+block] for k in range(0, len(ids), block)]  # small parts stay in the cache of a core
-        for i, result in zip(parts, run(lambda i: self._find(i, image, W, right), parts)):
-            place[i], found[i], alike[i] = result
+        for i in parts:  # threads make it slower, 1.7 instead of .6 s per keyframe with six
+            place[i], found[i], alike[i] = self._find(i, image, W, right)
         return place, found, alike
 
-    def find_pair(self, images, W, which, least, run=map):
+    def find_pair(self, images, W, which, least):
         """Left and right pixels in the pair of another keyframe, n x 4, and which patches both photos show on one row."""
-        (a, one, s), (b, two, t) = (self.find(image, W, right, which, run) for image, right in zip(images, (False, True)))
+        (a, one, s), (b, two, t) = (self.find(image, W, right, which) for image, right in zip(images, (False, True)))
         with np.errstate(invalid='ignore'):
             return np.c_[a, b], one & two & (np.abs(a[:, 1]-b[:, 1]) < 1) & (np.minimum(s, t) > least)
 
@@ -202,7 +202,7 @@ class ReliefWindow:
         self.poses, self.keyframes, self.notes = [], {}, []
         self.view, self.asift = None, np.zeros((0, 2))  # of the newest keyframe: its photos, and the left pixels ASIFT used
 
-    def add(self, view, motion=None, pixels=None, run=map):
+    def add(self, view, motion=None, pixels=None):
         """The next keyframe. Returns its pose.
 
         view: from prepare(). motion: ASIFT's, from this camera to the last one. pixels: the n x 8 pixels it used, last
@@ -212,11 +212,11 @@ class ReliefWindow:
         if j == 0:
             self.poses.append(np.eye(4))
         else:
-            self.keyframes[j-1] = self._keyframe(pixels[:, :2], run)
+            self.keyframes[j-1] = self._keyframe(pixels[:, :2])
             self.asift = pixels[:, 4:6]
-            T, moved = self._motion(j, view.large, motion, run)
+            T, moved = self._motion(j, view.large, motion)
             self.poses.append(self.poses[-1] @ T)
-            self._look_back(j, view.large, run)
+            self._look_back(j, view.large)
             self.notes.append((moved, *self._refine(j)))
         self.view = view
         return self.poses[-1].copy()
@@ -246,7 +246,7 @@ class ReliefWindow:
             seen = {gap: (data[f'{j}_pixels_{gap}'], data[f'{j}_found_{gap}']) for gap in (0,)+NEXT+LATER if f'{j}_found_{gap}' in data}
             self.keyframes[j] = Keyframe(patches, data[f'{j}_good'], data[f'{j}_far'], seen, data.get(f'{j}_used'))
 
-    def _keyframe(self, ahead, run):
+    def _keyframe(self, ahead):
         """The last keyframe with its patches. Its ASIFT points are complete now: from the motions to it and from it."""
         view = self.view
         at = np.unique(np.r_[self.asift.round().astype(int), ahead.round().astype(int), corners(view.light, view.found)], axis=0)
@@ -254,28 +254,28 @@ class ReliefWindow:
         at = at[((at > EDGE) & (at < (width-EDGE-1, height-EDGE-1))).all(1)]
         patches, side = Patches(self.camera, view.light, view.disparity, at), 2*HALF+1
         measured = cv.blur(view.found.astype(np.float32), (side, side))[at[:, 1], at[:, 0]] >= .8
-        right, found, alike = patches.find(view.large[1], np.eye(4), True, measured, run)
+        right, found, alike = patches.find(view.large[1], np.eye(4), True, measured)
         with np.errstate(invalid='ignore'):
             good = found & (alike > ALIKE) & (np.abs(right[:, 1]-at[:, 1]) < 1)
             return Keyframe(patches, good, good & (at[:, 0]-right[:, 0] < FAR), {0: (np.c_[at, right], good)})
 
-    def _motion(self, j, large, motion, run):
+    def _motion(self, j, large, motion):
         """The last keyframe's patches, found from ASIFT's motion, refine it."""
         last = self.keyframes[j-1]
-        last.seen[1] = pixels, found = last.patches.find_pair(large, np.linalg.inv(motion), last.good, ALIKE, run)
+        last.seen[1] = pixels, found = last.patches.find_pair(large, np.linalg.inv(motion), last.good, ALIKE)
         T, ok = refine(last.seen[0][0][found], pixels[found], motion, *self.camera, scale=SCALE) if found.sum() >= LEAST else (motion, False)
         order = np.random.default_rng([self.seed, j-1]).permutation(np.flatnonzero(found))
         last.near = np.isin(np.arange(len(found)), order[:MOST])
         return (T if ok else motion), ok
 
-    def _look_back(self, j, large, run):
+    def _look_back(self, j, large):
         """Older patches in the newest photos, starting from the path so far."""
         for gap in NEXT[1:]+LATER:
             old = self.keyframes.get(j-gap)
             if old:
                 which = old.near | old.far if gap in NEXT else old.far
                 W = np.linalg.inv(self.poses[j]) @ self.poses[j-gap]
-                old.seen[gap] = old.patches.find_pair(large, W, which, ALIKE if gap in NEXT else ALIKE_LATER, run)
+                old.seen[gap] = old.patches.find_pair(large, W, which, ALIKE if gap in NEXT else ALIKE_LATER)
 
     def _refine(self, j):
         """The last poses and all patches they see, solved together.

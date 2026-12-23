@@ -96,10 +96,10 @@ def drive():
     return np.array(poses), [photos[k:k+2] for k in range(0, len(photos), 2)], motions, used
 
 
-def follow(count=KEYS, seed=42, run=map):
+def follow(count=KEYS, seed=42):
     poses, photos, motions, used = drive()
     w = ReliefWindow(CAMERA, seed)
-    given = [w.add(prepare(*photos[k]), motions[k], used[k], run=run) for k in range(count)]
+    given = [w.add(prepare(*photos[k]), motions[k], used[k]) for k in range(count)]
     return w, np.array(given)
 
 
@@ -159,10 +159,6 @@ class ReliefTests(unittest.TestCase):
         np.testing.assert_array_equal(a, b[:8])
         np.testing.assert_array_equal(np.array(short.poses[:5]), np.array(long.poses[:5]))  # the ninth keyframe may move those after the fifth
         self.assertFalse(np.array_equal(short.poses[5], long.poses[5]))
-
-    def test_threads_change_nothing(self):
-        with ThreadPoolExecutor(4) as pool:
-            np.testing.assert_array_equal(follow(4, run=pool.map)[1], whole()[1][:4])
 
     def test_unrelated_ground_is_not_found(self):
         lights, _, shape, at, _ = self.patches(0)

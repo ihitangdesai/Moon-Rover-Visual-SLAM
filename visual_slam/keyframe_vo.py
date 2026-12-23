@@ -170,7 +170,7 @@ class KeyframeStereoVO:
         last = self.frames[-1]
         if key is not last:  # a fallback: the motion and its pixels belong to an ordinary frame after the last keyframe
             T, pixels = np.linalg.inv(last['camera']) @ key['camera'] @ T, pixels[:0]
-        self.relief.add(view, T, pixels, run=self.core.pool.map)
+        self.relief.add(view, T, pixels)
         self.frames = (self.frames+[now])[-self.window:]
         for f, C in zip(self.frames, self.relief.poses[-len(self.frames):]):
             f['camera'] = C.copy()

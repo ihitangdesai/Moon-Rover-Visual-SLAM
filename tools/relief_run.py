@@ -1,7 +1,7 @@
 """Stage 1b of DRIFT_PLAN.md: whole drives with relief patches and far landmarks (visual_slam/relief.py), without loops.
 
   python -m tools.relief_run motions OUT Moon_2 FIRST LAST          ASIFT's motions to key photos FIRST..LAST, five seeds, from saved features
-  python -m tools.relief_run path OUT Moon_2 SEED [THREADS] [live]  the path of the new method. Never opens a true path
+  python -m tools.relief_run path OUT Moon_2 SEED [live]            the path of the new method. Never opens a true path
   python -m tools.relief_run report OUT used|final                  opens the true paths and judges the marks
   python -m tools.relief_run freeze OUT                             opens Moon_6 and Moon_7, if the used routes passed
   python -m tools.relief_run check OUT RUN                          RUN of tools.window_run with relief: is it the same path?
@@ -169,7 +169,7 @@ class Shown:
             latency_s=seconds, stages={}), pair)
 
 
-def path(out, name, seed, threads=2, live=''):
+def path(out, name, seed, live=''):
     r, seed = Route(out, name), int(seed)
     file = r.out/'new'/f'{name}_{seed}.npz'
     if file.exists():
@@ -177,11 +177,11 @@ def path(out, name, seed, threads=2, live=''):
         return
     file.parent.mkdir(parents=True, exist_ok=True)
     cv.setNumThreads(1)
-    drive(r, file, seed, int(threads), live)
+    drive(r, file, seed, live)
     print('done', name, seed)
 
 
-def drive(r, file, seed, threads, live=''):
+def drive(r, file, seed, live=''):
     """r: count, camera, photo(k) and motion(k). Saves the pose of every key photo as given on arrival, or where the path was lost."""
     state, lost, made = file.with_suffix('.pkl'), 0, code()
     began, relief, given, seconds = pickle.loads(state.read_bytes()) if state.exists() else (made, ReliefWindow(r.camera, seed), [], [])
@@ -193,7 +193,7 @@ def drive(r, file, seed, threads, live=''):
         pair, start = r.photo(k), time.perf_counter()
         view = prepare(*pair)
         return pair, view, time.perf_counter()-start
-    with ThreadPoolExecutor(threads) as pool, ThreadPoolExecutor(1) as early:
+    with ThreadPoolExecutor(1) as early:
         ahead = early.submit(ready, len(given))
         for k in range(len(given), r.count):
             (pair, photos, spent), T, used = ahead.result(), None, None
@@ -206,7 +206,7 @@ def drive(r, file, seed, threads, live=''):
                     lost = k
                     break
             start = time.perf_counter()
-            given.append(relief.add(photos, T, used, run=pool.map))
+            given.append(relief.add(photos, T, used))
             seconds.append(spent+time.perf_counter()-start)
             if view:
                 view.frame(k, pair, relief, given, seconds[-1])
