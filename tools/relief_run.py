@@ -4,6 +4,7 @@
   python -m tools.relief_run path OUT Moon_2 SEED [THREADS] [live]  the path of the new method. Never opens a true path
   python -m tools.relief_run report OUT used|final                  opens the true paths and judges the marks
   python -m tools.relief_run freeze OUT                             opens Moon_6 and Moon_7, if the used routes passed
+  python -m tools.relief_run check OUT RUN                          RUN of tools.window_run with relief: is it the same path?
 
 The same commands resume. Moon_6 and Moon_7 are refused before the freeze, and if the code changed after it.
 """
@@ -24,14 +25,14 @@ import numpy as np
 from tools.kitti_dataset import KittiDataset
 from tools.live_view import KITTI, LUSNAR, LiveView, true_path
 from tools.loop_features import SEEDS, estimator, load
-from tools.lunar_run import LEFT, RIGHT
+from tools.lunar_run import CENTRED
+from tools.rotation_sources import chain
 from tools.stream_replay import quiet
 from visual_slam.relief import ReliefWindow, corners, prepare
 from visual_slam.stereo_motion import triangulate
 
 RESULTS, STEP = Path('/mnt/e/LuSNAR_results'), 5  # on the Moon every fifth photo is a key photo
 MOON, OTHER, ROAD, FINAL = ('Moon_1', 'Moon_2', 'Moon_3', 'Moon_4'), ('Moon_5',), ('KITTI_05', 'KITTI_06'), ('Moon_6', 'Moon_7')
-CENTRE = 511.5  # the true middle of the Moon photos. LEFT and RIGHT hold 512
 KEEP = 200  # key photos between two saved states
 
 
@@ -69,7 +70,7 @@ class Route:
             names = sorted(p.name for p in (root/'image0/color').glob('*.png'))[::STEP]
             self.files = [tuple(root/k/'color'/n for k in ('image0', 'image1')) for n in names]
             self.times = [int(n[:-4]) for n in names]
-            self.cameras = [dict(c, H=c['H']-[0, 0, 512-CENTRE], V=c['V']-[0, 0, 512-CENTRE]) for c in (LEFT, RIGHT)]
+            self.cameras = CENTRED
         left, right = self.cameras
         self.camera = float(left['H'][0]), (float(left['H'][2]), float(left['V'][2])), float(right['C'][0]/1000)
         self.count = len(self.files)
@@ -230,8 +231,8 @@ def judge(rows, part):
     """rows: {route: (present, new)}, ATE of every seed, None for a lost path. Returns the marks."""
     lost = [n for n, (_, new) in rows.items() if any(x is None for x in new)]
     marks = dict(no_lost_step=not lost)
-    kept = {n: (a, [x for x in b if x is not None]) for n, (a, b) in rows.items()}
-    kept = {n: v for n, v in kept.items() if len(v[1]) > 1}
+    kept = {n: [[x for x in seeds if x is not None] for seeds in v] for n, v in rows.items()}
+    kept = {n: v for n, v in kept.items() if min(map(len, v)) > 1}
 
     def half(names):
         return len(names) and all(n in kept for n in names) and bool(
@@ -272,6 +273,29 @@ def report(out, part):
     print(marks, 'PASSED' if all(marks.values()) else 'FAILED')
 
 
+def check(out, run):
+    """The pipeline with relief=True against the path of this tool, as motions between key photos. Never opens a true path."""
+    rows = [json.loads(x) for x in (Path(run)/'poses.jsonl').read_text().splitlines()]
+    note = json.loads((Path(run)/'settings.json').read_text())
+    if not note.get('relief') or [r['id'] for r in rows] != list(range(1, len(rows)+1)):
+        raise SystemExit(f'{run} has no relief patches, or rows are missing')
+    lost = sum(r['state'] != 'TRACKING' for r in rows)
+    if lost:
+        raise SystemExit(f'{lost} photos are lost')
+    with np.load(Path(out)/'new'/f"{note['name']}_{note['seed']}.npz") as z:
+        want = z['given']
+    got = chain(np.array([r['T'] for r in rows]))[::STEP]
+    want, got = (np.linalg.inv(P[:-1]) @ P[1:] for P in (want[:len(got)], got[:len(want)]))
+    D = np.linalg.inv(want) @ got
+    turn = np.linalg.norm(np.stack([D[:, 2, 1]-D[:, 1, 2], D[:, 0, 2]-D[:, 2, 0], D[:, 1, 0]-D[:, 0, 1]], 1), axis=1)/2
+    result = dict(name=note['name'], seed=note['seed'], photos=len(rows)+1, key_photos=len(got)+1, kept=rows[-1]['kept'],
+                  max_m=float(np.linalg.norm(D[:, :3, 3], axis=1).max()), max_rad=float(turn.max()))
+    result['equal'] = bool(result['max_m'] <= 1e-6 and result['max_rad'] <= 1e-6)
+    print(json.dumps(result))
+    if not result['equal']:
+        raise SystemExit(1)
+
+
 def freeze(out):
     out, git = Path(out), lambda *a: subprocess.run(['git', *a], capture_output=True, text=True, check=True).stdout.strip()
     found = json.loads((out/'report_used.json').read_text())
@@ -285,4 +309,4 @@ def freeze(out):
 
 
 if __name__ == '__main__':
-    dict(motions=motions, path=path, report=report, freeze=freeze)[sys.argv[1]](*sys.argv[2:])
+    dict(motions=motions, path=path, report=report, freeze=freeze, check=check)[sys.argv[1]](*sys.argv[2:])

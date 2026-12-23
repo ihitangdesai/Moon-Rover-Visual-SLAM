@@ -38,7 +38,10 @@ def offline(run, features):
     from visual_slam.drift import LUNAR
     from visual_slam.loop_layer import LoopLayer
     cv.setNumThreads(1)
-    seed = json.loads((Path(run)/'settings.json').read_text())['seed']
+    note = json.loads((Path(run)/'settings.json').read_text())
+    if note.get('relief'):
+        raise SystemExit('The offline matcher has the image centre at 512, a run with relief patches at 511.5')
+    seed = note['seed']
     windows = [[np.eye(4).tolist()]]+[r['window'] for r in rows(run) if 'window' in r]
     where = lambda i: Path(features)/f'{i:06}.npz'
     matcher = Matcher(where, seed, most=120)

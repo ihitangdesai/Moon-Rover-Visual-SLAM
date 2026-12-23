@@ -74,7 +74,7 @@ class LoopLayer:
 
     @staticmethod
     def _few(points):
-        return np.asarray(points, float)[::max(1, len(points)//400)]
+        return np.asarray(points, float)[::max(1, len(points)//400)].copy()  # a slice would keep all points in memory
 
     def resume(self, given, path, points, loops, waiting, log):
         """Continue an earlier layer from its input, path, points per keyframe, loops, waiting and log."""

@@ -20,6 +20,8 @@ def main(run, five, more, name, out=''):
     note = json.loads((Path(run)/'settings.json').read_text())
     if (note['name'], note['window']) != (name, WINDOW):
         raise SystemExit(f"{run} is {note['name']} with a window of {note['window']}")
+    if note.get('relief'):
+        raise SystemExit(f'{run} was made with relief patches. Use tools.relief_run check')
     require_more(more, name)
     require(five, name, 'precise')
     rows = [json.loads(x) for x in (Path(run)/'poses.jsonl').read_text().splitlines()]

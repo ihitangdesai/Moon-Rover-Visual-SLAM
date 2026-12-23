@@ -55,8 +55,38 @@ class ReliefRunTests(unittest.TestCase):
         self.assertEqual(failed('used', Moon_2=(old, new[:4]+[None])), ['no_lost_step'])
         final = {n: (old, new) for n in run.FINAL}
         self.assertEqual([k for k, ok in run.judge(final, 'final').items() if not ok], [])
+        final['Moon_6'] = old[:3]+[None]*2, new  # the present method may lose its way too
+        self.assertEqual([k for k, ok in run.judge(final, 'final').items() if not ok], [])
         final['Moon_7'] = old, [None]*5
         self.assertEqual([k for k, ok in run.judge(final, 'final').items() if not ok], ['no_lost_step', 'moon_half', 'moon_none_worse'])
+
+    def test_the_pipeline_is_compared_with_the_stored_path(self):
+        turn, step = np.eye(4), np.eye(4)
+        turn[:2, :2], step[2, 3] = [[.999, -.0447102], [.0447102, .999]], .2
+        turn[:3, :3] = np.linalg.qr(turn[:3, :3])[0]*np.sign(np.diag(np.linalg.qr(turn[:3, :3])[1]))
+        T = [step @ turn]*20
+        given = [np.eye(4)]
+        for k in range(0, 20, run.STEP):
+            given.append(given[-1] @ np.linalg.multi_dot(T[k:k+run.STEP]))
+        with TemporaryDirectory() as tmp:
+            out, made = Path(tmp), Path(tmp)/'made'
+            (out/'new').mkdir()
+            made.mkdir()
+            np.savez(out/'new/Moon_5_42.npz', given=np.array(given))
+
+            def write(T, **note):
+                (made/'settings.json').write_text(json.dumps(dict(name='Moon_5', seed=42, **note)))
+                (made/'poses.jsonl').write_text(''.join(json.dumps(dict(id=k+1, state='TRACKING', kept=0, T=t.tolist()))+'\n' for k, t in enumerate(T)))
+            write(T, relief=True)
+            run.check(out, made)
+            write(T[:13], relief=True)  # a part of the drive
+            run.check(out, made)
+            other = [t.copy() for t in T]
+            other[7][0, 3] += 1e-5
+            for wrong in (dict(T=other, relief=True), dict(T=T)):
+                write(**wrong)
+                with self.assertRaises(SystemExit):
+                    run.check(out, made)
 
     def test_a_stopped_drive_continues_to_the_same_path(self):
         _, photos, motions, used = drive()

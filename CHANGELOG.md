@@ -3,6 +3,8 @@
 Newest first. Git history has the detail.
 
 ## 2026-12-23
+- **New method in the pipeline,** off by default: `KeyframeStereoVO(window=5, relief=True)`, or `live_run ... relief`. It equals the tested offline path, resumes, and works with loop closure and the live page. With too few patches, for example in deep shadow, ASIFT's motion is kept.
+- **Final drift test passed:** on two Moon drives never used before, the average error falls from 16.5 to 2.2 cm without loop closure. 50% lower was needed, 87% was reached.
 - **Cause of the drift found:** small rocks and bumps were treated as flat ground. A new method that uses their real shape and holds on to far landmarks lowers the average error on Moon_2 to 5 from 43.9 to 5.1 cm without loops. Not proven yet, not in the pipeline.
 - **Three fixes for the Moon drift failed their mark:** the best lowers the average error by 3.9%, 20% was needed. Nothing adopted.
 - **Less drift started:** a study found the image centre half a pixel off and a steady distance-dependent error in the stereo matches. Three fixes are being tested, stereo camera only.

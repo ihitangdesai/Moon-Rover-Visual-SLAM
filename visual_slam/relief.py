@@ -1,4 +1,4 @@
-"""Motion from patches of ground with their real shape, and from far landmarks. Stage 1b of DRIFT_PLAN.md, not used by the pipeline yet.
+"""Motion from patches of ground with their real shape, and from far landmarks. See DRIFT_PLAN.md. keyframe_vo.py uses it with relief=True.
 
 Matching treats the ground inside a small patch as flat. Rocks and bumps then shift every match a little, always the same
 way while the rover comes closer, and the path tilts. Here the keyframe's own photo pair gives the shape of the ground,
@@ -20,10 +20,12 @@ NEXT, LATER = (1, 2, 3), (6, 10, 15, 22, 30)  # keyframes after which patches ar
 FAR = 12.  # px disparity below which a patch is far, about 16 m on the Moon rover
 ALIKE, ALIKE_LATER = .95, .9  # least likeness of two patches, 1 = the same
 MOST = 600  # near patches of a keyframe in the window
+LEAST = 100  # patches every pose needs. With fewer, for example in deep shadow, ASIFT's motion is better and stays
 SCALE = .3  # px, errors far above it count little
 EDGE = 12  # px between a patch's middle and the edge of the photo
 HALF, SUB = 5, 2  # patches of 11 x 11 pixels with 2 x 2 samples in each
 UP = 4  # cv.remap rounds positions to 1/32 px, so patches are looked up in enlarged photos
+STORED = 'at', 'near', 'middle', 'light', 'contrast'  # what Patches keeps of each patch
 
 _whole, _parts = np.arange(-HALF, HALF+1), (np.arange(SUB)-(SUB-1)/2)/SUB
 GRID = np.stack(np.meshgrid(_whole, _whole), -1).reshape(-1, 2)
@@ -100,7 +102,7 @@ class Patches:
         return (at[:, :1]+FINE[:, 0]).astype(np.float32), (at[:, 1:]+FINE[:, 1]).astype(np.float32)
 
     def keep(self, which):
-        for name in ('at', 'near', 'middle', 'light', 'contrast'):
+        for name in STORED:
             setattr(self, name, getattr(self, name)[which])
 
     def find(self, image, W, right, which, run=map, block=96):
@@ -128,7 +130,8 @@ class Patches:
         start = np.c_[project(self.camera, at[:, :1], at[:, 1:], self.middle[ids], W, right)]
         X, Y = project(self.camera, *self._samples(at), self.near[ids], W.astype(np.float32), right)
         height, width = (s//UP for s in image.shape)
-        active = (np.minimum(X, Y).min(1) > 3) & (X.max(1) < width-4) & (Y.max(1) < height-4) & (self.contrast[ids] > 1)
+        ahead = (at-self.camera[1]) @ W[2, :2]/self.camera[0]+W[2, 2]+self.middle[ids, 0]*(W[2, 3]-.5) > 0  # at least .5 m before the camera
+        active = ahead & (np.minimum(X, Y).min(1) > 3) & (X.max(1) < width-4) & (Y.max(1) < height-4) & (self.contrast[ids] > 1)
         shift, alike, done = np.zeros((n, 2)), np.zeros(n), np.zeros(n, bool)
         for _ in range(steps):
             i = np.flatnonzero(active)
@@ -168,6 +171,7 @@ class View:
 
 
 def prepare(left, right):
+    left, right = (cv.cvtColor(x, cv.COLOR_BGR2GRAY) if x.ndim == 3 else x for x in (left, right))
     lights = [light(x) for x in (left, right)]
     return View(lights[0], [enlarge(x) for x in lights], *ground_shape((left, right), lights))
 
@@ -217,6 +221,31 @@ class ReliefWindow:
         self.view = view
         return self.poses[-1].copy()
 
+    def state(self):
+        """Everything but the newest photos, as plain arrays. restore() continues exactly."""
+        data = dict(poses=np.array(self.poses), notes=np.array(self.notes, int).reshape(-1, 5), asift=self.asift, held=np.array(list(self.keyframes), int))
+        for j, k in self.keyframes.items():
+            for name in STORED:
+                data[f'{j}_{name}'] = getattr(k.patches, name)
+            data[f'{j}_good'], data[f'{j}_far'] = k.good, k.far
+            if k.near is not None:
+                data[f'{j}_used'] = k.near
+            for gap, (pixels, found) in k.seen.items():
+                data[f'{j}_pixels_{gap}'], data[f'{j}_found_{gap}'] = pixels, found
+        return data
+
+    def restore(self, data, view):
+        """data: from state(). view: from prepare(), of the newest keyframe."""
+        if self.poses:
+            raise ValueError('Restore needs a new instance')
+        self.poses, self.notes, self.asift, self.view = list(data['poses']), [tuple(n) for n in data['notes'].tolist()], data['asift'], view
+        for j in data['held'].tolist():
+            patches = Patches(self.camera, view.light, view.disparity, np.zeros((0, 2), int))
+            for name in STORED:
+                setattr(patches, name, data[f'{j}_{name}'])
+            seen = {gap: (data[f'{j}_pixels_{gap}'], data[f'{j}_found_{gap}']) for gap in (0,)+NEXT+LATER if f'{j}_found_{gap}' in data}
+            self.keyframes[j] = Keyframe(patches, data[f'{j}_good'], data[f'{j}_far'], seen, data.get(f'{j}_used'))
+
     def _keyframe(self, ahead, run):
         """The last keyframe with its patches. Its ASIFT points are complete now: from the motions to it and from it."""
         view = self.view
@@ -234,7 +263,7 @@ class ReliefWindow:
         """The last keyframe's patches, found from ASIFT's motion, refine it."""
         last = self.keyframes[j-1]
         last.seen[1] = pixels, found = last.patches.find_pair(large, np.linalg.inv(motion), last.good, ALIKE, run)
-        T, ok = refine(last.seen[0][0][found], pixels[found], motion, *self.camera, scale=SCALE)
+        T, ok = refine(last.seen[0][0][found], pixels[found], motion, *self.camera, scale=SCALE) if found.sum() >= LEAST else (motion, False)
         order = np.random.default_rng([self.seed, j-1]).permutation(np.flatnonzero(found))
         last.near = np.isin(np.arange(len(found)), order[:MOST])
         return (T if ok else motion), ok
@@ -249,7 +278,10 @@ class ReliefWindow:
                 old.seen[gap] = old.patches.find_pair(large, W, which, ALIKE if gap in NEXT else ALIKE_LATER, run)
 
     def _refine(self, j):
-        """The last poses and all patches they see, solved together. Returns whether it converged, and the near and far patches used."""
+        """The last poses and all patches they see, solved together.
+
+        Returns whether they were moved, the near and far patches used, and how many the weakest pose has.
+        """
         low, rows, count = max(0, j-self.window+1), [], [0, 0]
         self.keyframes.pop(j-max(LATER)-1, None)
         for a, k in self.keyframes.items():
@@ -269,7 +301,8 @@ class ReliefWindow:
                 rows.append((number[s], np.full(s.sum(), a+gap), pixels[s]))
         point, frame, pixels = (np.concatenate(x) for x in zip(*rows))
         first = min(low, frame.min()) if len(frame) else low
-        new, ok = solve_held(self.poses[first:], low+1-first, point, frame-first, pixels, *self.camera, scale=SCALE)
+        fewest = int(np.bincount(frame-first, minlength=len(self.poses)-first)[low+1-first:].min())
+        new, ok = solve_held(self.poses[first:], low+1-first, point, frame-first, pixels, *self.camera, scale=SCALE) if fewest >= LEAST else (None, False)
         if ok:
             self.poses[low+1:] = list(new[low+1-first:])
-        return ok, *count
+        return ok, *count, fewest

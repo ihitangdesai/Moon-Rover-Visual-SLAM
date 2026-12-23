@@ -1,9 +1,10 @@
 """Run KeyframeStereoVO with the local map over the start of a LuSNAR sequence. Never opens a true path.
 
-  python -m tools.window_run OUT Moon_1 LAST|end [live] [WORKERS] [SEED] [loops]      "" for no live view
+  python -m tools.window_run OUT Moon_1 LAST|end [live] [WORKERS] [SEED] [loops] [relief]      "" for no live view or no loops
 
 One continuous run, because each window builds on the one before. The same command resumes from the last keyframe.
 With loops, OUT/keyframes holds what is kept of each keyframe, and OUT/loops.npz the corrected path at the end.
+With relief, the window uses patches of ground (visual_slam/relief.py) and the true image centre.
 """
 import json
 import sys
@@ -13,7 +14,7 @@ import cv2 as cv
 import numpy as np
 
 from tools.live_view import LUSNAR, LiveView
-from tools.lunar_run import LEFT, RIGHT
+from tools.lunar_run import CENTRED, LEFT, RIGHT
 from tools.recordings import check_settings, photo_times
 from tools.stream_replay import quiet
 from tools.viewdata import watch
@@ -24,10 +25,10 @@ WINDOW = 5
 
 def save(file, state):
     pixels = {f'm{k}': o for k, (_, _, o) in enumerate(state['matches'])}
-    loops = {f'loops_{k}': v for k, v in (state['loops'] or {}).items()}
+    more = {f'{part}_{k}': v for part in ('loops', 'relief') for k, v in (state[part] or {}).items()}
     new = file.with_suffix('.tmp.npz')
     np.savez(new, ids=state['ids'], cameras=state['cameras'], segment=state['segment'], kept=state['kept'],
-             pairs=np.array([m[:2] for m in state['matches']], int), **pixels, **loops)
+             pairs=np.array([m[:2] for m in state['matches']], int), **pixels, **more)
     new.replace(file)
 
 
@@ -38,16 +39,17 @@ def complete(out, rows, last, loops):
 
 def load(file):
     with np.load(file) as z:
+        part = lambda name: {k[len(name)+1:]: z[k] for k in z.files if k.startswith(name+'_')} or None
         return dict(ids=z['ids'].tolist(), cameras=z['cameras'], segment=int(z['segment']), kept=int(z['kept']),
                     matches=[(int(i), int(j), z[f'm{k}']) for k, (i, j) in enumerate(z['pairs'])],
-                    loops={k[6:]: z[k] for k in z.files if k.startswith('loops_')} or None)
+                    loops=part('loops'), relief=part('relief'))
 
 
-def main(out, name, last, live='', workers=8, seed=42, loops=''):
+def main(out, name, last, live='', workers=8, seed=42, loops='', relief=''):
     last, out, seed = len(photo_times(name))-1 if last == 'end' else int(last), Path(out), int(seed)
     cv.setNumThreads(1)
     out.mkdir(parents=True, exist_ok=True)
-    check_settings(out, dict(name=name, detector='precise', seed=seed, window=WINDOW, **({'loops': True} if loops else {})), 'poses.jsonl')
+    check_settings(out, dict(name=name, detector='precise', seed=seed, window=WINDOW, **({'loops': True} if loops else {}), **({'relief': True} if relief else {})), 'poses.jsonl')
     file, kept = out/'poses.jsonl', out/'state.npz'
     rows = file.read_bytes().split(b'\n')[:-1] if file.exists() else []
     if complete(out, rows, last, loops):
@@ -71,7 +73,7 @@ def main(out, name, last, live='', workers=8, seed=42, loops=''):
         from tools.lunar_score import published_mount
         from visual_slam.drift import LUNAR
         loops = dict(drift=LUNAR, start=published_mount(), folder=out/'keyframes')
-    vo = quiet(KeyframeStereoVO, LEFT, RIGHT, workers=int(workers), seed=seed, window=WINDOW, loops=loops or None,
+    vo = quiet(KeyframeStereoVO, *(CENTRED if relief else (LEFT, RIGHT)), workers=int(workers), seed=seed, window=WINDOW, relief=bool(relief), loops=loops or None,
                output_dir='/tmp/claude-1000/window_vo', triangulation_backend='manual')
     if state:
         quiet(vo.restore, state, [photo(i) for i in state['ids']])
@@ -98,7 +100,7 @@ def main(out, name, last, live='', workers=8, seed=42, loops=''):
                     inliers=e.inliers, latency=e.latency_s, stages=e.stages, kept=vo.window_kept,
                     T=None if e.increment is None else e.increment.tolist(), **extra))+'\n')
                 log.flush()
-                if i % vo.every == 0 and e.state == 'TRACKING':
+                if i % (10*vo.every if relief else vo.every) == 0 and e.state == 'TRACKING':  # the patches are about 60 MB
                     save(kept, vo.state())
     if view:
         view.close()

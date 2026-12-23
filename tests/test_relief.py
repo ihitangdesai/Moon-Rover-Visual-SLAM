@@ -7,7 +7,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from tests.test_window import CAM as LARGE, drive as scene, pairs, rough
-from visual_slam.relief import FINE, LATER, Patches, ReliefWindow, corners, enlarge, ground_shape, light, prepare
+from visual_slam.relief import FINE, LATER, LEAST, Patches, ReliefWindow, corners, enlarge, ground_shape, light, prepare
 from visual_slam.window import join_tracks, solve_held, solve_window
 
 CAMERA, SIZE = (300., (199.5, 149.5), .31), (300, 400)  # focal length, centre, baseline; rows, columns
@@ -149,8 +149,8 @@ class ReliefTests(unittest.TestCase):
         tilt = lambda P: np.degrees(np.linalg.norm(Rotation.from_matrix(P[:3, :3].T @ last[:3, :3]).as_rotvec()))
         self.assertLess(off(given[-1]), .15*off(chain), (off(given[-1]), off(chain)))
         self.assertLess(tilt(given[-1]), .15*tilt(chain), (tilt(given[-1]), tilt(chain)))
-        moved, solved, near, far = np.array(w.notes).T
-        self.assertTrue(moved.all() and solved.all() and (near > 100).all())
+        moved, solved, near, far, fewest = np.array(w.notes).T
+        self.assertTrue(moved.all() and solved.all() and (near > 100).all() and (fewest >= LEAST).all(), fewest)
         self.assertTrue((far[:LATER[0]-1] == 0).all() and (far[LATER[0]:] > 10).all(), far)
 
     def test_nothing_looks_ahead_and_old_poses_stay(self):
@@ -171,6 +171,20 @@ class ReliefTests(unittest.TestCase):
         other = [enlarge(100+200*noise)]*2
         self.assertEqual(p.find_pair(other, np.eye(4), np.ones(len(at), bool), .9)[1].sum(), 0)
 
+    def test_a_photo_with_little_light_keeps_the_first_motion(self):
+        """Deep shadow: only a small square is lit. A few patches would turn the pose by up to a degree."""
+        _, photos, motions, used = drive()
+        lit = np.zeros(SIZE, np.uint8)
+        lit[180:250, 120:260] = 1
+        w = ReliefWindow(CAMERA)
+        for k in range(8):
+            w.add(prepare(*(x*lit if k == 5 else x for x in photos[k])), motions[k], used[k])
+            if k in (5, 6):  # to the dark photo and away from it
+                self.assertEqual(w.notes[-1][:2], (False, False))
+                self.assertLess(w.notes[-1][4], LEAST)
+                np.testing.assert_allclose(np.linalg.inv(w.poses[-2]) @ w.poses[-1], motions[k], atol=1e-12)
+        self.assertTrue(w.notes[3][1] and w.notes[6][0])  # before it the window moves, after it the motion is refined again
+
     def test_a_failed_start_is_kept_and_counted(self):
         """Black photos: nothing is found, so ASIFT's motion stays."""
         black, T = np.zeros(SIZE, np.uint8), np.eye(4)
@@ -179,7 +193,7 @@ class ReliefTests(unittest.TestCase):
         for k in range(3):
             pose = w.add(prepare(black, black), T, np.zeros((0, 8)))
         self.assertEqual(pose[2, 3], 2)
-        self.assertEqual([tuple(n) for n in w.notes], [(False, False, 0, 0)]*2)
+        self.assertEqual([tuple(n) for n in w.notes], [(False, False, 0, 0, 0)]*2)
         with self.assertRaises(ValueError):
             ReliefWindow(CAMERA, window=3)
 
