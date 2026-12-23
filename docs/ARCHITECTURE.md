@@ -52,7 +52,8 @@ After a loss no more loops are searched. The 4.12 m is the repeat of LuSNAR's si
 - Errors add up. Only a recognised old place corrects the path over long distances, and only with `loops` on.
 - The keyframe version has a small steady tilt. Correcting SIFT's position error (`enable_precise_upscale`) removed part of it, `relief=True` removes most of the rest. The baseline keeps the default.
 - `relief=True` is tested on rendered Moon photos with perfect calibration and no sensor noise, and on two real road drives. On the road the gain is smaller.
-- The keyframe version is untested on KITTI, where the 2 m limit of the 3D check would reject matches across several frames.
+- `relief=True` with `loops`: the end of a drive and the shape of the path get better, but the path is turned by about .1 degrees on the way (Moon_5). The pose graph still assumes the larger drift of the older path. Global bundle adjustment is the next step.
+- On KITTI every photo has to be a keyframe (`every=1`), because the 2 m limit of the 3D check would reject matches across several frames.
 - Inlier count and pixel error are not a calibrated confidence.
 - About 1.5 to 2 s per frame on Moon images on the development laptop.
 
