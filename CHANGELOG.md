@@ -2,6 +2,10 @@
 
 Newest first. Git history has the detail.
 
+## 2026-12-23
+- **Final Moon test of loop closure failed:** on Moon_5 no loop was accepted, because the estimated drift was just above the safety limit. The path itself is good, .48 m average error over 415 m.
+- **Final road test of loop closure passed:** average error on KITTI 00 falls from 51.5 to 8.9 m, with no false loop among 2,531.
+
 ## 2026-12-22
 - **Guided matching** looks only near the predicted position. It recognises opposite views in 36% of the test pairs instead of 23%, and further away. Being tested next.
 - **Loop closure on real roads:** average error 83% lower on KITTI 05 and 60% on KITTI 06, no false loop. The first try accepted 10 false loops on 06, so now every loop needs two others that agree.

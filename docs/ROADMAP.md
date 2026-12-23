@@ -9,7 +9,7 @@ Accuracy first, real time last. Each step gets a plan with a pass mark before it
 | 2b. Better motion estimation | **Done** (accuracy, pipeline) | Confirmed on Moon_1 and Moon_2, and the pipeline gives the same result |
 | 2c. Leftover tilt | **Done** (report) | One cause fixed and confirmed on Moon_3. A small remainder is open |
 | 3. Local map and refinement | **Done** (report) | Position improves, not only pixel error |
-| 4. Loop closure | **In progress** (plan) | A real revisit is recognised and the path corrected, with no false loop accepted |
+| 4. Loop closure | **In progress,** final Moon test failed (plan) | A real revisit is recognised and the path corrected, with no false loop accepted |
 | 5. Relocalization | To do | Finds itself again after a forced loss |
 | 6. Integration | To do | One command runs the complete system |
 | 7. Final validation | To do | More Moon sequences, then KITTI 10 once |
