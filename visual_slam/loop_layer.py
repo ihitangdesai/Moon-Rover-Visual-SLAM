@@ -1,4 +1,4 @@
-"""Loop closure on top of the keyframe path. See LOOP_CLOSURE_PLAN.md. Not used by the pipeline yet.
+"""Loop closure on top of the keyframe path. See LOOP_CLOSURE_PLAN.md. loop_closer.py runs it inside the pipeline.
 
 Give every keyframe to add(). Until loops are accepted, the path is exactly the one that went in.
 Poses are camera to world in metres, world z vertical: the first pose is the camera on a level rover.
@@ -56,7 +56,7 @@ class LoopLayer:
         if first < 0 or not len(window):
             raise ValueError('The window must end with one new keyframe')
         self.input[first:] = [np.array(P, float) for P in window]
-        self.points.append(np.asarray(points, float)[::max(1, len(points)//400)])
+        self.points.append(self._few(points))
         if not self.loops:
             self.path = list(self.input)
         else:
@@ -67,6 +67,16 @@ class LoopLayer:
         if search:
             self._search()
         return self.path[-1]
+
+    @staticmethod
+    def _few(points):
+        return np.asarray(points, float)[::max(1, len(points)//400)]
+
+    def resume(self, given, path, points, loops, waiting, log):
+        """Continue an earlier layer from its input, path, points per keyframe, loops, waiting and log."""
+        self.input, self.path = ([np.array(P, float) for P in x] for x in (given, path))
+        self.points, self.loops, self.waiting = [self._few(p) for p in points], list(loops), list(waiting)
+        self.log[:] = log
 
     def limits(self, worst):
         """How far a match may lie from the predicted position, for each old keyframe. Not above 0: not to be tried."""

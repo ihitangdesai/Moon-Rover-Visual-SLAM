@@ -16,10 +16,11 @@ if (params.has('view')) world.setView(params.get('view'))
 const frames = world.frames, timeline = new Timeline(frames)
 const pair = new Photo($('pair'), {mode: 'stereo', onPick: p => world.highlight(p), say: t => { $('caption').textContent = pair.hover < 0 ? 'Point at a match to see how far away it is.' : t }})
 const flow = new Photo($('flow'), {mode: 'flow', least: .32, room: () => $('eyes').clientHeight-pair.canvas.clientHeight-$('numbers').offsetHeight-110})
+let clouds = [], fixes = 0, loops = []
 let id = null, meta = null, source = null, current = -1, newest = true, chosen = params.get('run'), state = ''
 
 function open(next) {
-  id = next; meta = null; current = -1; newest = true; state = ''
+  id = next; meta = null; current = -1; newest = true; state = ''; clouds = []; fixes = 0; loops = []
   source = new Recording(`live/${id}/`)
   $('runs').value = id
 }
@@ -57,6 +58,7 @@ async function show(i) {
     ['Time', `${f.latency.toFixed(2)} s`],
     ['Finding features', `${s.features.toFixed(2)} s`],
     ...(s.matching == null ? [] : [['Matching', `${s.matching.toFixed(2)} s`], ['Working out motion', `${(s.motion ?? 0).toFixed(2)} s`]]),
+    ...(s.loops == null ? [] : [['Looking for old places', `${s.loops.toFixed(2)} s`]]),
     ['Pixel error', f.residual == null ? 'none' : f.residual.toFixed(2)+' px'],
     ...(f.reason ? [['Why it was lost', f.reason]] : [])])
   try {
@@ -79,7 +81,7 @@ function describe(answer) {
   const recent = frames.slice(-10), pace = recent.reduce((a, f) => a+f.latency, 0)/Math.max(1, recent.length)
   const words = {running: `Running: ${frames.length} of ${total} frames, ${pace.toFixed(1)} s each`,
     finished: `Finished: ${frames.length} frames`, stopped: `Stopped early, after ${frames.length} of ${total} frames`}[answer.state]
-  $('status').textContent = words+(answer.lost == null ? '' : `. Lost track at frame ${first+answer.lost}, so its position after that is unknown`)
+  $('status').textContent = words+(loops.length ? `, ${loops.length} loop${loops.length > 1 ? 's' : ''} closed` : '')+(answer.lost == null ? '' : `. Lost track at frame ${first+answer.lost}, so its position after that is unknown`)
   if (at) $('loading').classList.add('done')
 }
 
@@ -97,7 +99,12 @@ async function update() {
   if (target && target !== id) open(target)
   if (state === 'finished' || state === 'stopped') return
 
-  const from = source, answer = await json(`live/status?id=${encodeURIComponent(id)}&from=${meta ? frames.length : 0}`)
+  const from = source, ask = start => json(`live/status?id=${encodeURIComponent(id)}&from=${start}`)
+  let answer = await ask(meta ? frames.length : 0)
+  const moved = meta && answer.fixes !== fixes, old = current
+  // A closed loop moves the path already shown, so everything is placed again. The points themselves are kept.
+  if (moved) { answer = await ask(0); if (from !== source) return; world.clear({focal: meta.focal, size: meta.size}) }
+  fixes = answer.fixes; loops = answer.loops
   if (!meta) {
     meta = answer.meta
     world.clear({focal: meta.focal, size: meta.size})
@@ -105,15 +112,15 @@ async function update() {
   }
   for (let k = 0; k < answer.rows.length; k += 16) {
     const rows = answer.rows.slice(k, k+16), start = frames.length
-    const clouds = await Promise.all(rows.map((_, j) => points(from, start+j)))
+    const got = await Promise.all(rows.map((_, j) => clouds[start+j] ?? points(from, start+j)))
     if (from !== source) return
-    rows.forEach((row, j) => world.append(row, ...clouds[j]))
+    rows.forEach((row, j) => { clouds[start+j] = got[j]; world.append(row, ...got[j]) })
     if (answer.rows.length > 16) $('status').textContent = `Loading ${frames.length} of ${answer.rows.length} frames`
   }
   if (answer.rows.length) {
-    world.grown()
+    world.grown(loops)
     $('seek').max = frames.length-1
-    const go = newest ? frames.length-1 : current
+    const go = newest ? frames.length-1 : moved ? old : current
     current = -1
     await show(go)
   }

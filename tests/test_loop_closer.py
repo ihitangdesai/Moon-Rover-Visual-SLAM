@@ -1,0 +1,85 @@
+"""Loop closure inside the pipeline: out and back over a textured plane."""
+import importlib.util
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+
+import numpy as np
+
+from tests import test_keyframe_vo as base
+from tests.test_loop_opposite import rover
+from tests.test_stream_vo import scene
+from visual_slam.drift import DriftModel
+from visual_slam.loop_layer import Rules
+
+DRIFT = DriftModel(steady=(1e-3,)*3, walk=(1e-5,)*3, length=.02, position=1e-2)
+RULES = Rules(driven=.3, points=20)
+SHIFTS = [6*i for i in (0, 1, 2, 3, 4, 3, 2, 1, 0, -1, -2, -3, -4, -5)]  # px, .1 m per photo
+
+
+@unittest.skipUnless(importlib.util.find_spec('gtsam'), 'GTSAM is not installed')
+class LoopCloserTests(unittest.TestCase):
+    setUp, stream = base.KeyframeVOTests.setUp, base.KeyframeVOTests.stream
+
+    def looped(self, folder=None):
+        if folder is None:
+            tmp = tempfile.TemporaryDirectory()
+            self.addCleanup(tmp.cleanup)
+            folder = tmp.name
+        return self.stream(every=2, window=3, reach=2, loops=dict(drift=DRIFT, start=rover(0, 0, 0), folder=folder, rules=RULES))
+
+    def test_the_plain_path_stays_and_the_corrected_one_closes(self):
+        plain, vo = self.stream(every=2, window=3, reach=2), self.looped()
+        for i, x in enumerate(SHIFTS):
+            a, b = (v.push(i, i, *scene(x)) for v in (plain, vo))
+            self.assertIsNone(a.corrected)
+            self.assertEqual(a.state, b.state)
+            np.testing.assert_array_equal(a.pose, b.pose)
+        self.assertGreaterEqual(len(vo.loops.closed), 3)
+        self.assertEqual(vo.loops.ids, list(range(0, len(SHIFTS), 2)))
+        self.assertEqual(vo.core.adaptive_params.params, plain.core.adaptive_params.params)
+        self.assertFalse(vo.core.side_match)
+        off = np.linalg.inv(rover(0, 0, 0)) @ b.corrected
+        self.assertAlmostEqual(off[0, 3], SHIFTS[-1]/60, delta=.03)
+        for new, old in vo.loops.closed:
+            self.assertGreaterEqual(new-old, 4)  # .3 m driven, at .1 m per photo and every second one kept
+        with self.assertRaises(ValueError):
+            self.stream(loops=dict(drift=DRIFT, start=np.eye(4), folder='/nowhere'))  # needs the local map
+
+    def test_resuming_behind_a_loop_gives_the_same_path(self):
+        whole, state = self.looped(), None
+        for i, x in enumerate(SHIFTS):
+            whole.push(i, i, *scene(x))
+            if state is None and i % 2 == 0 and whole.loops.closed:
+                state, cut, folder = whole.state(), i+1, Path(whole.loops.folder)/'copy'
+                folder.mkdir()
+                for file in Path(whole.loops.folder).glob('*.npz'):
+                    shutil.copy(file, folder)
+        self.assertLess(cut, len(SHIFTS)-1)
+        second = self.looped(folder)
+        second.restore(state, [(i, i, *scene(SHIFTS[i])) for i in state['ids']])
+        for i in range(cut, len(SHIFTS)):
+            e = second.push(i, i, *scene(SHIFTS[i]))
+        self.assertGreater(len(whole.loops.closed), len(state['loops']['pairs'])-1)
+        self.assertEqual(second.loops.closed, whole.loops.closed)
+        np.testing.assert_allclose(second.loops.path, whole.loops.path, atol=1e-9)
+        self.assertIsNotNone(e.corrected)
+        with self.assertRaises(ValueError):
+            self.stream(every=2, window=3, reach=2).restore(state, [(i, i, *scene(SHIFTS[i])) for i in state['ids']])
+
+    def test_a_loss_stops_loops_and_keeps_the_path(self):
+        vo = self.looped()
+        for i in range(4):
+            vo.push(i, i, *scene(3*i))
+        kept = vo.loops.path
+        self.assertEqual(vo.push(4, 4, base.BLANK, base.BLANK).state, 'LOST')
+        for i in range(5, 10):
+            e = vo.push(i, i, *scene(3*i))
+        self.assertEqual((e.state, e.corrected), ('TRACKING', None))
+        np.testing.assert_array_equal(vo.loops.path, kept)
+        self.assertEqual(len(list(Path(vo.loops.folder).glob('*.npz'))), len(vo.loops.ids))
+
+
+if __name__ == '__main__':
+    unittest.main()

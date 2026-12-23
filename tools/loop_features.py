@@ -16,36 +16,12 @@ from tools.recordings import check_settings
 from tools.stream_replay import quiet
 from tools.tilt_record import SEEDS
 from visual_slam.keyframe_vo import KeyframeStereoVO
+from visual_slam.loop_closer import pack, save, unpack  # noqa: F401, pack is used by the tests
 
 
 def estimator(workers=2, cameras=(LEFT, RIGHT), **kwargs):
     return quiet(KeyframeStereoVO, *cameras, workers=workers, window=5, output_dir='/tmp/claude-1000/loop_vo',
                  triangulation_backend='manual', **kwargs)
-
-
-def pack(keys):
-    return np.array([(*k.pt, k.size, k.angle, k.response) for k in keys], np.float32).reshape(-1, 5), \
-        np.array([k.octave for k in keys], np.int32)
-
-
-def unpack(a, octave):
-    return [cv.KeyPoint(x, y, s, g, r, int(o)) for (x, y, s, g, r), o in zip(a.tolist(), octave)]
-
-
-def save(file, features, stereo):
-    data = {}
-    for side, (keys, desc) in zip('lr', features):
-        small = desc.astype(np.uint8)
-        if not np.array_equal(small, desc):
-            raise ValueError('Descriptors are not whole numbers from 0 to 255')
-        data[side+'k'], data[side+'o'] = pack(keys)
-        data[side+'d'] = small
-    for seed, (matches, (points, _)) in stereo.items():
-        data[f'm{seed}'] = np.array(matches, np.int32).reshape(-1, 2)
-        data[f'p{seed}'] = np.array(points, float).reshape(-1, 3)
-    new = file.with_suffix('.tmp.npz')
-    np.savez(new, **data)
-    new.replace(file)
 
 
 def load(file):

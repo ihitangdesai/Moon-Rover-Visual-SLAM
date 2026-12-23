@@ -90,13 +90,26 @@ export class World {
     this.ends.push(end)
   }
   /* After a batch of appends. */
-  grown() { this.addPaths(); this.addDistances() }
+  grown(loops = []) { this.addPaths(); this.addDistances(); this.addLoops(loops) }
+  /* Lines between two visits to one place, as pairs of frame numbers (newer, older). */
+  addLoops(pairs) {
+    if (this.loops) { this.scene.remove(this.loops); this.loops.geometry.dispose(); this.loops.material.dispose(); this.loops = null }
+    this.loopEnds = pairs.map(([a]) => a).sort((a, b) => a-b)
+    if (!pairs.length) return
+    const at = i => { const p = this.frames[i].p; return new THREE.Vector3(p[0], p[1]-.9, p[2]) }
+    const g = new THREE.BufferGeometry().setFromPoints([...pairs].sort((a, b) => a[0]-b[0]).flatMap(([a, b]) => [at(a), at(b)]))
+    this.loops = new THREE.LineSegments(g, new THREE.LineBasicMaterial({color: COLOR.sun, depthTest: false}))
+    this.loops.renderOrder = 4
+    this.loops.frustumCulled = false
+    this.scene.add(this.loops)
+  }
   clear(lens) {
     this.frames.length = this.ends.length = this.i = 0
     this.points.setDrawRange(0, 0)
     this.signs.forEach(s => this.scene.remove(s))
     this.signs.length = 0
     this.addPaths()
+    this.addLoops([])
     this.scene.remove(this.rover)
     this.lens = lens
     this.addRover()
@@ -179,6 +192,7 @@ export class World {
     const f = this.frames[i]
     this.points.setDrawRange(0, this.ends[i])
     for (const m of [...this.thin, ...this.wide]) m.geometry.setDrawRange(0, i*36)
+    if (this.loops) this.loops.geometry.setDrawRange(0, 2*this.loopEnds.filter(k => k <= i).length)
     this.rover.visible = true
     this.rover.position.set(...f.p)
     this.rover.quaternion.set(...f.q)

@@ -44,7 +44,7 @@ def degrees(R):
 class LiveView:
     def __init__(self, vo, seen, name, first, last, size, focal, baseline, pitch=0., note='', root=LIVE, show=True):
         self.vo, self.seen, self.ok = vo, seen, True
-        self.turn, self.cells, self.pose, self.count = to_screen(pitch), set(), np.eye(4), 0
+        self.turn, self.cells, self.pose, self.count, self.closed = to_screen(pitch), set(), np.eye(4), 0, 0
         self.worker = ThreadPoolExecutor(1, 'live-view')
         self.folder = Path(root)/f'{datetime.now():%Y%m%d_%H%M%S}_{name}_{os.getpid()}'
         meta = dict(name=name, first=first, last=last, size=size, focal=focal, baseline=baseline, pitch=pitch,
@@ -96,8 +96,16 @@ class LiveView:
         """Call after each push, before the next one."""
         if self.ok:
             with self.safe():
-                self.worker.submit(self.write, self.count, e, images, self.vo.previous, dict(self.seen))
+                self.worker.submit(self.write, self.count, e, images, self.vo.previous, dict(self.seen), self.corrections())
                 self.count += 1
+
+    def corrections(self):
+        """The corrected path and the loops, whenever another loop was closed. Copied here, because the run goes on."""
+        loops = getattr(self.vo, 'loops', None)
+        if not loops or len(loops.closed) == self.closed:
+            return None
+        self.closed = len(loops.closed)
+        return dict(ids=list(loops.ids), poses=loops.path.tolist(), loops=loops.closed)
 
     def start(self, frame_id, time_ns, images):
         """First row of a run that continues or skips earlier frames: where it starts, without a motion."""
@@ -106,7 +114,7 @@ class LiveView:
                                    inliers=0, residual_px=None, latency_s=0., stages={}), images)
         self.seen = seen
 
-    def write(self, k, e, images, now, seen):
+    def write(self, k, e, images, now, seen, fix=None):
         if not self.ok:
             return
         with self.safe():
@@ -127,6 +135,8 @@ class LiveView:
                        counts=[len(z['left']), len(z['right']), len(z['stereo']), len(z.get('temporal', [])),
                                len(z.get('motion', [])), int(e.inliers)],
                        latency=round(e.latency_s, 3), stages={a: round(b, 3) for a, b in e.stages.items()})
+            if fix:
+                row['fix'] = fix
             self.log.write(json.dumps(row)+'\n')
             self.log.flush()
 
@@ -174,6 +184,7 @@ class Session:
         self.rows, self.at, self.end, self.lost = [], 0, None, None
         self.turn, self.pose, self.d, self.lock = to_screen(self.meta['pitch']), np.eye(4), 0., threading.Lock()
         self.first = self.last = None
+        self.raw, self.trues, self.fixes, self.loops = [], [], 0, []  # path without loops, corrections so far, loops as row numbers
         self.truth = true_path(self.meta['name'])
 
     def reference(self, row):
@@ -213,6 +224,31 @@ class Session:
                 view['moveErr'], view['turnErr'] = float(np.linalg.norm(D[:3, 3])), degrees(D[:3, :3])
         self.last = G
         self.rows.append(view)
+        self.raw.append(self.pose if not self.raw else self.raw[-1] @ T)
+        self.trues.append(true)
+        if r.get('fix'):
+            self.correct(r['fix'])
+
+    def correct(self, fix):
+        """Move all rows so far onto the corrected path. Rows between two keyframes follow the earlier one."""
+        at = {v['id']: k for k, v in enumerate(self.rows)}
+        keys = [(at[i], np.array(P)) for i, P in zip(fix['ids'], fix['poses']) if i in at]
+        if not keys or keys[0][0] != 0:
+            return
+        home, k = np.linalg.inv(keys[0][1]), 0
+        for i, view in enumerate(self.rows):
+            if k+1 < len(keys) and keys[k+1][0] <= i:
+                k += 1
+            row, P = keys[k]
+            pose = home @ P @ np.linalg.inv(self.raw[row]) @ self.raw[i]
+            if self.lost is not None and i >= self.lost:
+                break
+            view.update(p=(self.turn @ pose[:3, 3]).round(4).tolist(), q=Rotation.from_matrix(self.turn @ pose[:3, :3]).as_quat().round(6).tolist())
+            if view['err'] is not None:
+                view['err'], view['errDeg'] = float(np.linalg.norm(self.trues[i][:3, 3]-pose[:3, 3])), degrees(pose[:3, :3].T @ self.trues[i][:3, :3])
+            self.pose = pose
+        self.loops = [(at[a], at[b]) for a, b in fix['loops'] if a in at and b in at]
+        self.fixes += 1
 
     def read(self):
         with self.lock:
@@ -264,4 +300,4 @@ class Sessions:
     def status(self, name, start):
         self.polled = time.time()
         s = self.get(name)
-        return None if s is None else dict(meta=s.meta, rows=s.read().rows[start:], state=s.state(), lost=s.lost)
+        return None if s is None else dict(meta=s.meta, rows=s.read().rows[start:], state=s.state(), lost=s.lost, fixes=s.fixes, loops=s.loops)

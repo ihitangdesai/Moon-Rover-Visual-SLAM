@@ -1,8 +1,9 @@
 """Run KeyframeStereoVO with the local map over the start of a LuSNAR sequence. Never opens a true path.
 
-  python -m tools.window_run OUT Moon_1 LAST|end [live] [WORKERS] [SEED]
+  python -m tools.window_run OUT Moon_1 LAST|end [live] [WORKERS] [SEED] [loops]      "" for no live view
 
 One continuous run, because each window builds on the one before. The same command resumes from the last keyframe.
+With loops, OUT/keyframes holds what is kept of each keyframe, and OUT/loops.npz the corrected path at the end.
 """
 import json
 import sys
@@ -23,23 +24,25 @@ WINDOW = 5
 
 def save(file, state):
     pixels = {f'm{k}': o for k, (_, _, o) in enumerate(state['matches'])}
+    loops = {f'loops_{k}': v for k, v in (state['loops'] or {}).items()}
     new = file.with_suffix('.tmp.npz')
     np.savez(new, ids=state['ids'], cameras=state['cameras'], segment=state['segment'], kept=state['kept'],
-             pairs=np.array([m[:2] for m in state['matches']], int), **pixels)
+             pairs=np.array([m[:2] for m in state['matches']], int), **pixels, **loops)
     new.replace(file)
 
 
 def load(file):
     with np.load(file) as z:
         return dict(ids=z['ids'].tolist(), cameras=z['cameras'], segment=int(z['segment']), kept=int(z['kept']),
-                    matches=[(int(i), int(j), z[f'm{k}']) for k, (i, j) in enumerate(z['pairs'])])
+                    matches=[(int(i), int(j), z[f'm{k}']) for k, (i, j) in enumerate(z['pairs'])],
+                    loops={k[6:]: z[k] for k in z.files if k.startswith('loops_')} or None)
 
 
-def main(out, name, last, live='', workers=8, seed=42):
+def main(out, name, last, live='', workers=8, seed=42, loops=''):
     last, out, seed = len(photo_times(name))-1 if last == 'end' else int(last), Path(out), int(seed)
     cv.setNumThreads(1)
     out.mkdir(parents=True, exist_ok=True)
-    check_settings(out, dict(name=name, detector='precise', seed=seed, window=WINDOW), 'poses.jsonl')
+    check_settings(out, dict(name=name, detector='precise', seed=seed, window=WINDOW, **({'loops': True} if loops else {})), 'poses.jsonl')
     file, kept = out/'poses.jsonl', out/'state.npz'
     rows = file.read_bytes().split(b'\n')[:-1] if file.exists() else []
     if len(rows) >= last:
@@ -58,7 +61,11 @@ def main(out, name, last, live='', workers=8, seed=42):
     def photo(i):
         pair = [cv.imread(str(root/k/'color'/names[i]), cv.IMREAD_GRAYSCALE) for k in ('image0', 'image1')]
         return i, int(names[i][:-4]), *pair
-    vo = quiet(KeyframeStereoVO, LEFT, RIGHT, workers=int(workers), seed=seed, window=WINDOW,
+    if loops:
+        from tools.lunar_score import published_mount
+        from visual_slam.drift import LUNAR
+        loops = dict(drift=LUNAR, start=published_mount(), folder=out/'keyframes')
+    vo = quiet(KeyframeStereoVO, LEFT, RIGHT, workers=int(workers), seed=seed, window=WINDOW, loops=loops or None,
                output_dir='/tmp/claude-1000/window_vo', triangulation_backend='manual')
     if state:
         quiet(vo.restore, state, [photo(i) for i in state['ids']])
@@ -74,16 +81,23 @@ def main(out, name, last, live='', workers=8, seed=42):
             e = quiet(vo.push, *frame)
             if view:
                 view.frame(e, frame[2:])
+            extra = {}
+            if loops:
+                extra['corrected'] = None if e.corrected is None else e.corrected.tolist()
+                if i % vo.every == 0 and vo.loops.active:
+                    extra['window'] = [f['camera'].tolist() for f in vo.frames] or [np.eye(4).tolist()]
             if i:
                 log.write(json.dumps(dict(
                     id=i, source=e.source_id, time_ns=e.timestamp_ns, state=e.state, method=e.method, reason=e.reason,
                     inliers=e.inliers, latency=e.latency_s, stages=e.stages, kept=vo.window_kept,
-                    T=None if e.increment is None else e.increment.tolist()))+'\n')
+                    T=None if e.increment is None else e.increment.tolist(), **extra))+'\n')
                 log.flush()
                 if i % vo.every == 0 and e.state == 'TRACKING':
                     save(kept, vo.state())
     if view:
         view.close()
+    if loops:
+        np.savez(out/'loops.npz', ids=vo.loops.ids, path=vo.loops.path, given=np.array(vo.loops.layer.input), closed=np.array(vo.loops.closed, int).reshape(-1, 2))
     vo.close()
     print('done', name, last)
 
