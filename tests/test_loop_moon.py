@@ -2,7 +2,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from tools.loop_moon import Route, judge
+from tools.loop_moon import Route, judge, opened
 
 
 class LoopMoonTests(unittest.TestCase):
@@ -14,6 +14,11 @@ class LoopMoonTests(unittest.TestCase):
             (Path(out)/'frozen.json').write_text('{}')
             with self.assertRaises(SystemExit):
                 Route(out, 'Moon_6')
+            (Path(out)/'frozen.json').write_text('{"opens": ["Moon_6", "Moon_8"]}')
+            self.assertTrue(opened(out, 'Moon_6'))
+            for name in ('Moon_5', 'Moon_7', 'Moon_8', 'Moon_9'):
+                with self.assertRaises(SystemExit):
+                    Route(out, name)
 
     def test_marks(self):
         def row(end=.3, ate=.2, **loop):

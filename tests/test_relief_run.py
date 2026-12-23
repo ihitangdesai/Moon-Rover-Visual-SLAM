@@ -1,0 +1,96 @@
+import json
+import pickle
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import numpy as np
+
+import tools.relief_run as run
+from tests.test_relief import CAMERA, drive
+
+
+class Stop(Exception):
+    pass
+
+
+class ReliefRunTests(unittest.TestCase):
+    def test_unseen_routes_stay_closed(self):
+        with TemporaryDirectory() as out:
+            for name in ('Moon_6', 'Moon_7', 'Moon_8', 'Moon_9', 'KITTI_00', 'KITTI_07', 'KITTI_10'):
+                with self.assertRaises(SystemExit):
+                    run.allowed(out, name)
+            run.allowed(out, 'Moon_5')
+            frozen = Path(out)/'frozen.json'
+            frozen.write_text(json.dumps(dict(code=run.code(), opens=['Moon_6', 'Moon_7', 'Moon_8', 'KITTI_10'])))
+            run.allowed(out, 'Moon_6')
+            for name in ('Moon_8', 'KITTI_10', 'KITTI_07'):
+                with self.assertRaises(SystemExit):
+                    run.allowed(out, name)
+            frozen.write_text(json.dumps(dict(code='another', opens=['Moon_6'])))
+            with self.assertRaises(SystemExit):
+                run.allowed(out, 'Moon_6')
+
+    def test_freeze_needs_a_passed_report_of_the_same_code(self):
+        with TemporaryDirectory() as out:
+            file = Path(out)/'report_used.json'
+            for found in (dict(marks=dict(a=True, b=False), code=run.code()), dict(marks=dict(a=True), code='another')):
+                file.write_text(json.dumps(found))
+                with self.assertRaises(SystemExit):
+                    run.freeze(out)
+            self.assertFalse((Path(out)/'frozen.json').exists())
+
+    def test_marks(self):
+        old, new = [.4, .42, .38, .41, .39], [.05, .06, .05, .07, .06]
+        rows = {n: (old, new) for n in run.MOON+run.OTHER}
+        rows |= {n: ([7., 7.5, 7.2, 7.1, 7.4], [7.1, 7.6, 7.3, 7.2, 7.5]) for n in run.ROAD}
+        failed = lambda part, **change: [k for k, ok in run.judge({**rows, **change}, part).items() if not ok]
+        self.assertEqual(failed('used'), [])
+        self.assertEqual(failed('used', Moon_5=(old, [.3]*5)), ['moon_5_half'])
+        self.assertEqual(failed('used', Moon_1=(old, [.6]*5)), ['moon_none_worse'])
+        self.assertEqual(failed('used', **{n: (old, [.25]*5) for n in run.MOON}), ['moon_half'])
+        self.assertEqual(failed('used', KITTI_05=(rows['KITTI_05'][0], [9.]*5)), ['road_not_worse'])
+        self.assertEqual(failed('used', Moon_2=(old, new[:4]+[None])), ['no_lost_step'])
+        final = {n: (old, new) for n in run.FINAL}
+        self.assertEqual([k for k, ok in run.judge(final, 'final').items() if not ok], [])
+        final['Moon_7'] = old, [None]*5
+        self.assertEqual([k for k, ok in run.judge(final, 'final').items() if not ok], ['no_lost_step', 'moon_half', 'moon_none_worse'])
+
+    def test_a_stopped_drive_continues_to_the_same_path(self):
+        _, photos, motions, used = drive()
+        with TemporaryDirectory() as out:
+            out, seen = Path(out), []
+            for k in range(1, 8):
+                np.savez(out/f'{k}.npz', T42=motions[k], used42=used[k], refined42=True)
+
+            def photo(k):
+                seen.append(k)
+                if k == stop:
+                    raise Stop
+                return photos[k]
+            r = SimpleNamespace(count=8, camera=CAMERA, photo=photo, motion=lambda k: out/f'{k}.npz')
+            stop = None
+            run.drive(r, out/'one.npz', 42, 2)
+            with patch.object(run, 'KEEP', 3):
+                stop = 5
+                with self.assertRaises(Stop):
+                    run.drive(r, out/'two.npz', 42, 2)
+                self.assertEqual(len(pickle.loads((out/'two.pkl').read_bytes())[1]), 4)
+                stop, seen[:] = None, []
+                run.drive(r, out/'two.npz', 42, 2)
+            self.assertEqual(seen, [4, 5, 6, 7])
+            with np.load(out/'one.npz') as a, np.load(out/'two.npz') as b:
+                np.testing.assert_array_equal(a['given'], b['given'])
+                np.testing.assert_array_equal(a['final'], b['final'])
+                self.assertEqual((len(a['given']), int(a['lost'])), (8, 0))
+            self.assertFalse((out/'two.pkl').exists())
+            np.savez(out/'6.npz', lost42='No valid PnP motion')
+            run.drive(r, out/'three.npz', 42, 2)
+            with np.load(out/'three.npz') as c:
+                self.assertEqual((len(c['given']), int(c['lost'])), (6, 6))
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -5,7 +5,8 @@
   python -m tools.loop_moon run OUT Moon_2 SEED                        loops on the finished path. Never opens a true path
   python -m tools.loop_moon report OUT Moon_2                          opens the true path
 
-All steps resume. Moon_5 is refused until OUT/frozen.json exists, Moon_6 to 9 always.
+All steps resume. Moon_5 is refused until OUT/frozen.json exists, Moon_6 and Moon_7 until that file names them (tools/relief_run.py),
+Moon_8 and 9 always.
 """
 import json
 import sys
@@ -25,9 +26,15 @@ STEP, FOCAL, SIZE = 5, 610.17784, (1024, 1024)
 FALSE_M, FALSE_DEG = .5, 5.
 
 
+def opened(out, name):
+    """Whether OUT/frozen.json opens this route. The file of stage 3b names none and means Moon_5."""
+    file = Path(out)/'frozen.json'
+    return name in ('Moon_5', 'Moon_6', 'Moon_7') and file.exists() and name in json.loads(file.read_text()).get('opens', ['Moon_5'])
+
+
 class Route:
     def __init__(self, out, name):
-        if name not in ('Moon_2', 'Moon_3', 'Moon_4') and not (name == 'Moon_5' and (Path(out)/'frozen.json').exists()):
+        if name not in ('Moon_2', 'Moon_3', 'Moon_4') and not opened(out, name):
             raise SystemExit(f'{name} may not be opened')
         self.name, self.root = name, LUSNAR/name
         self.files = sorted(p.name for p in (self.root/'image0/color').glob('*.png'))[::STEP]
