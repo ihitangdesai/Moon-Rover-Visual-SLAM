@@ -26,13 +26,13 @@ WINDOW, LEAST = 5, 30
 FAR, TURN = 1., 5.  # m, degrees
 
 
-def match(job):
+def match(job, seeds=SEEDS):
     """One recorded match: motion, information and used pixels per seed. A longer match that fails the plan's rule is None."""
     file, gap = job
     cv.setNumThreads(1)
     out = {}
     with np.load(file) as z:
-        for seed in SEEDS:
+        for seed in seeds:
             obs = z[f'obs{seed}'].astype(float)
             obs = obs[(np.abs(obs[:, 1]-obs[:, 3]) <= ROW) & (np.abs(obs[:, 5]-obs[:, 7]) <= ROW)]
             T, ids = pnp(obs)
@@ -62,8 +62,11 @@ def agreeing(edges):
     return out
 
 
-def drive(edges, count, arm):
-    """edges[(i, j)] = (T, information, obs) between keyframe numbers. Returns immediate poses, final poses, notes."""
+def drive(edges, count, arm, seen=None):
+    """edges[(i, j)] = (T, information, obs) between keyframe numbers. Returns immediate poses, final poses, notes.
+
+    seen: called with the poses of the window after each keyframe.
+    """
     poses, final, kept, spent = [np.eye(4)], [], 0, []
     if arm.endswith('C'):
         edges, arm = agreeing(edges), arm[0]
@@ -84,6 +87,8 @@ def drive(edges, count, arm):
                 poses[low:] = list(new)
             kept += not ok
             spent.append(time.perf_counter()-start)
+            if seen:
+                seen(np.array(poses[low:]))
         final.append(poses[j].copy())
     return np.array([np.eye(4)]+final), np.array(poses), dict(lost=0, kept=kept, ms=float(np.median(spent)*1000) if spent else 0.)
 

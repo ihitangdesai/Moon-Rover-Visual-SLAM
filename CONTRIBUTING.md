@@ -14,7 +14,9 @@
 - A speed or structure change must reproduce the earlier poses exactly, or state the measured difference.
 
 ## Publishing
-- GitHub gets finished steps on `dev`. `main` is updated only when the roadmap is complete.
+- Finished work reaches `dev` through a pull request from a branch named after the work, such as `loop-closure`. It explains the change and shows the results.
+  It is merged after all tests pass and it has been reviewed.
+- `main` is updated only when the roadmap is complete.
 - Local working branches are not uploaded.
 - Experiment plans and reports stay in local git. `tools/public_copy.py` removes them from the upload checkout.
 

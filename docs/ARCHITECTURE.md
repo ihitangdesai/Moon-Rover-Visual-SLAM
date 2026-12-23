@@ -4,7 +4,8 @@
 Entry point: `KeyframeStereoVO.push()` in `visual_slam/keyframe_vo.py`. It measures each frame against a keyframe, renewed every 5 frames,
 leaves out stereo pairs more than 1.5 px off the common row, and refines PnP on all four images (`stereo_motion.py`). If the keyframe
 fails, the previous frame is tried once. With `window=5` (off by default) each keyframe is also matched to the two before the last one, and
-the last five keyframes and their points are refined together (`window.py`). The table describes the shared steps and the earlier baseline.
+the last five keyframes and their points are refined together (`window.py`). With `loops=...` (off by default, needs the window) old places are recognised
+and the path is corrected, see below. The table describes the shared steps and the earlier baseline.
 
 Baseline: `StreamingStereoVO.push()` in `visual_slam/streaming.py`. It takes one stereo pair and returns one pose or an
 explicit loss. It runs the reference estimator in `visual_slam/slam_core.py` with parallel versions of the slow parts.
@@ -24,15 +25,21 @@ explicit loss. It runs the reference estimator in `visual_slam/slam_core.py` wit
 - **After a loss** the pose is `None`, and a new segment starts with no claimed relation to the old one.
 - **Repeatable:** the random seed is fixed per step, so an edge depends only on its two frames.
 
+## Loop closure
+`loop_closer.py` stores each keyframe in a folder. `drift.py` estimates how far off the path may be (D). `loop_layer.py` picks old keyframes in reach, matches them, and accepts a match only if it lies close to its predicted
+position (at most D, 1.5 m, and 4.12 m minus D on the Moon) and two other matches agree. A GTSAM pose graph then corrects the keyframes. `pose` stays the uncorrected path, `corrected` is the pose after loop closure.
+After a loss no more loops are searched. The 4.12 m is the repeat of LuSNAR's simulated ground, which the real Moon does not have.
+
 ## Optional parts
 | Part | Code | State |
 |---|---|---|
 | Local map and map tracking | `local_mapping.py`, `map_tracking.py` | Works, off by default |
 | Bundle adjustment | `local_ba.py`, GTSAM | Works, off by default: position got worse |
-| Loop closure, place recognition | `loop_closure.py`, `place_recognition.py`, `slam_enhanced.py` | **Not functional:** a loop never becomes a constraint, so the path never changes |
+| Loop closure | `loop_closer.py`, `loop_layer.py`, `drift.py` | Works, off by default |
+| Older loop closure, place recognition | `loop_closure.py`, `place_recognition.py`, `slam_enhanced.py` | **Not functional:** a loop never becomes a constraint, so the path never changes |
 
 ## Known limits
-- Errors add up. Nothing corrects the path over long distances yet.
+- Errors add up. Only a recognised old place corrects the path over long distances, and only with `loops` on.
 - The keyframe version has a small steady tilt. Correcting SIFT's position error (`enable_precise_upscale`) removed part of it, the rest is open. The baseline keeps the default.
 - The keyframe version is untested on KITTI, where the 2 m limit of the 3D check would reject matches across several frames.
 - Inlier count and pixel error are not a calibrated confidence.

@@ -3,17 +3,20 @@
   python -m tools.live_run Moon_1 0 200
   python -m tools.live_run KITTI_04 0 40
   python -m tools.live_run Moon_1 0 200 map          with the local map of five keyframes
+  python -m tools.live_run Moon_5 0 1598 loops       with loop closure on top of the local map, Moon routes only
   python -m tools.live_run Moon_1 0 200 baseline     the earlier frame-to-frame version, default for KITTI
 
 Saves nothing but the live recording. Never opens a true path. KITTI 10 is held out and refused.
 """
+import signal
 import sys
 from functools import partial
+from tempfile import TemporaryDirectory
 
 import cv2 as cv
 
 from tools.kitti_dataset import KittiDataset
-from tools.live_view import KITTI, LUSNAR, LiveView
+from tools.live_view import KITTI, LIVE, LUSNAR, LiveView
 from tools.lunar_run import LEFT, RIGHT
 from tools.stream_replay import quiet
 from tools.viewdata import watch
@@ -25,7 +28,17 @@ def main(name, first, last, method=None):
     # The 3D check drops points that move over 2 m, which at KITTI speed is every match across several frames.
     method = method or ('baseline' if name.startswith('KITTI_') else 'keyframe')
     first, last, Pipeline = int(first), int(last), dict(
-        keyframe=KeyframeStereoVO, map=partial(KeyframeStereoVO, window=5), baseline=StreamingStereoVO)[method]
+        keyframe=KeyframeStereoVO, map=partial(KeyframeStereoVO, window=5), loops=None, baseline=StreamingStereoVO)[method]
+    if method == 'loops':
+        if name.startswith('KITTI_'):
+            raise SystemExit('Loops use the drift numbers of the Moon routes')
+        from tools.lunar_score import published_mount
+        from visual_slam.drift import LUNAR
+        # About 8 MB per keyframe, too much for /tmp, which is in memory. Removed at the end, also when the run is stopped.
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+        LIVE.mkdir(parents=True, exist_ok=True)
+        keep = TemporaryDirectory(prefix='keyframes_', dir=LIVE)
+        Pipeline = partial(KeyframeStereoVO, window=5, loops=dict(drift=LUNAR, start=published_mount(), folder=keep.name))
     if name.startswith('KITTI_'):
         if name[6:] == '10':
             raise SystemExit('KITTI 10 is held out')

@@ -219,6 +219,7 @@ class PoseEstimate:
     latency_s: float = 0.
     stages: dict = field(default_factory=dict)
     source_id: Optional[int] = None  # frame the motion was measured from, when it is a keyframe
+    corrected: Optional[np.ndarray] = None  # camera pose after loop closure, in the world of the given start pose
 
 
 class StreamingStereoVO:

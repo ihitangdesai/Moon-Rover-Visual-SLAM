@@ -14,3 +14,4 @@ th,td{padding:4px 0;font-size:14px}
 #facts dd{justify-content:flex-end;font-size:14px;text-align:right}
 #now{align-self:center}
 footer{grid-template-columns:auto minmax(0,1fr);padding-right:24px}
+.loop{--c:var(--sun)}

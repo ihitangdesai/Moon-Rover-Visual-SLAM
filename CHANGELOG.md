@@ -2,7 +2,19 @@
 
 Newest first. Git history has the detail.
 
+## 2026-12-23
+- **Fourth code review:** 6 findings in loop closure, all fixed. No result changed.
+- **Step 4 done, loop closure in the pipeline,** off by default: `KeyframeStereoVO(window=5, loops=...)`, or `live_run ... loops`. It equals the offline result, resumes, and leaves the original path unchanged. The live page shows the loops.
+- **Moon_5, second attempt passed** with a new distance limit: average error .48 to .08 m, no false loop. Not an unseen test, because the limit was changed after the first attempt.
+- **Final Moon test of loop closure failed:** on Moon_5 no loop was accepted, because the estimated drift was just above the safety limit. The path itself is good, .48 m average error over 415 m.
+- **Final road test of loop closure passed:** average error on KITTI 00 falls from 51.5 to 8.9 m, with no false loop among 2,531.
+
 ## 2026-12-22
+- **Guided matching** looks only near the predicted position. It recognises opposite views in 36% of the test pairs instead of 23%, and further away. Being tested next.
+- **Loop closure on real roads:** average error 83% lower on KITTI 05 and 60% on KITTI 06, no false loop. The first try accepted 10 false loops on 06, so now every loop needs two others that agree.
+- **Loop closure on Moon out-and-back drives:** the rover recognises the place in every run and ends .4 cm off instead of 14 cm. No false loop up to 2 m of added drift. One mark failed: average error 1 cm worse on Moon_2.
+- **Fixed:** the path correction ignored right loops when the correction was large.
+- **Step 4 started, loop closure:** the matcher recognises ground seen from the opposite side, but only from about 2 to 6 m. Further away it picks a wrong ground tile.
 - **Step 3 done:** the full pipeline with the local map ran four Moon routes without losing a photo and equals the scored result. New README results and chart.
 - **Third code review:** 6 findings fixed, all in checking and display tools. No result changed.
 - **Local map in the pipeline,** off by default: `KeyframeStereoVO(window=5)`, or `live_run ... map`. `tools/window_run.py` runs it resumably.
