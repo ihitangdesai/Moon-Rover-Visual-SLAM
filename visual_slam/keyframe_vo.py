@@ -3,8 +3,10 @@
 Differences from StreamingStereoVO: the motion source is the last keyframe instead of the previous frame, stereo pairs
 off the common image row are left out, PnP is refined on all four images, and SIFT positions are corrected.
 With window=5, each keyframe is also matched to the two before the last one, and the last five keyframes and all their
-points are refined together (LOCAL_MAP_PLAN.md, method W). With loops as well, old places are recognised and the path
-is corrected (LOOP_CLOSURE_PLAN.md). The corrected poses are given besides the plain ones, never instead of them.
+points are refined together (LOCAL_MAP_PLAN.md, method W). With relief as well, the window is refined with patches of
+ground and far landmarks instead (relief.py, DRIFT_PLAN.md), and ASIFT only gives the first motion. With loops, old
+places are recognised and the path is corrected (LOOP_CLOSURE_PLAN.md). The corrected poses are given besides the
+plain ones, never instead of them.
 """
 from contextlib import contextmanager
 import time
@@ -14,6 +16,7 @@ import numpy as np
 
 from visual_slam.geometry import convert_increment
 from visual_slam.loop_closer import LoopCloser
+from visual_slam.relief import ReliefWindow, prepare
 from visual_slam.stereo_motion import refine
 from visual_slam.streaming import FastStereoVO, PoseEstimate
 from visual_slam.window import join_tracks, link_information, solve_window
@@ -76,14 +79,19 @@ class PreciseStereoVO(FastStereoVO):
 class KeyframeStereoVO:
     """push() one frame, get one final pose or an explicit loss. Same contract as StreamingStereoVO."""
 
-    def __init__(self, left, right, workers=8, seed=42, every=5, pnp_recovery=True, window=0, reach=3, loops=None, **kwargs):
-        """loops: arguments of LoopCloser (drift, start, folder), or None for no loop closure."""
+    def __init__(self, left, right, workers=8, seed=42, every=5, pnp_recovery=True, window=0, reach=3, relief=False, loops=None, **kwargs):
+        """relief: refine the window with patches of ground. The image centre must then be right to a small fraction of a pixel.
+        loops: arguments of LoopCloser (drift, start, folder), or None for no loop closure.
+        """
         self.core = PreciseStereoVO(left, right, workers=workers, seed=seed, pnp_recovery=pnp_recovery, **kwargs)
         if window and (window < 2 or not 1 <= reach < window):
             raise ValueError('window must hold at least two keyframes, and reach must be shorter')
         if loops and not window:
             raise ValueError('Loop closure needs the local map, so a window')
+        if relief and not window:
+            raise ValueError('Relief patches need the local map, so a window')
         self.seed, self.every, self.window, self.reach = seed, every, window, reach
+        self.relief = ReliefWindow(self.core.camera, seed, window) if relief else None
         self.frames, self.matches = [], []  # the window: keyframes, and (older id, newer id, pixels) between them
         self.window_kept = 0  # windows that did not converge and kept the plain motion
         self.key = self.previous = None
@@ -151,13 +159,31 @@ class KeyframeStereoVO:
         self.window_kept += not ok
         return ok
 
+    def _start_relief(self, now, view):
+        """now is the first keyframe of a segment."""
+        self.relief = ReliefWindow(self.core.camera, self.seed, self.window)
+        self.relief.add(view)
+        self.frames = [now]
+
+    def _refine_relief(self, key, now, T, pixels, view):
+        """As _refine_window, with patches of ground and far landmarks."""
+        last = self.frames[-1]
+        if key is not last:  # a fallback: the motion and its pixels belong to an ordinary frame after the last keyframe
+            T, pixels = np.linalg.inv(last['camera']) @ key['camera'] @ T, pixels[:0]
+        self.relief.add(view, T, pixels)
+        self.frames = (self.frames+[now])[-self.window:]
+        for f, C in zip(self.frames, self.relief.poses[-len(self.frames):]):
+            f['camera'] = C.copy()
+            f['pose'] = convert_increment(C, self.core.T_output_F)
+        self.window_kept += not self.relief.notes[-1][1]
+
     def state(self):
         """What a later run needs to continue exactly from the newest keyframe, besides that window's photos."""
         if not self.window or self.broken or not self.frames or self.frames[-1] is not self.previous:
             raise ValueError('Only a keyframe can be continued from')
         return dict(ids=[f['id'] for f in self.frames], cameras=np.array([f['camera'] for f in self.frames]),
                     segment=self.segment, kept=self.window_kept, matches=list(self.matches),
-                    loops=self.loops.state() if self.loops else None)
+                    loops=self.loops.state() if self.loops else None, relief=self.relief.state() if self.relief else None)
 
     def restore(self, state, photos):
         """photos: (id, timestamp, left, right) of every keyframe in state, in order."""
@@ -165,6 +191,8 @@ class KeyframeStereoVO:
             raise ValueError('Restore needs a new instance and the same keyframes')
         if bool(self.loops) != bool(state.get('loops')):
             raise ValueError('Loop closure must be on in both runs, or in neither')
+        if bool(self.relief) != bool(state.get('relief')):
+            raise ValueError('Relief patches must be on in both runs, or in neither')
         self.frames = []
         for (i, stamp, left, right), camera in zip(photos, state['cameras']):
             f = self._measure(i, stamp, left, right, self.core.extract_pair([left, right]))
@@ -175,6 +203,8 @@ class KeyframeStereoVO:
         self.count = 0
         if self.loops:
             self.loops.restore(state['loops'])
+        if self.relief:
+            self.relief.restore(state['relief'], prepare(*photos[-1][2:]))
 
     def _measure(self, frame_id, timestamp_ns, left, right, features):
         matches, points = self.core.tasks.submit(self.core.stereo, features, self.seed).result()
@@ -193,6 +223,8 @@ class KeyframeStereoVO:
             raise ValueError('Expected equally sized 8-bit rectified images')
         start = time.perf_counter()
         stages = {}
+        due = (self.count+1) % self.every == 0
+        view = core.tasks.submit(prepare, left, right) if self.relief and due else None  # while ASIFT works
         features = core.extract_pair([left, right])
         stages['features'] = time.perf_counter()-start
         mark = time.perf_counter()
@@ -201,6 +233,8 @@ class KeyframeStereoVO:
         self.count += 1
         if key is None:
             self.key = self.previous = now
+            if self.relief:
+                self._start_relief(now, view.result())
             if self.loops:
                 self.loops.add([], now)
             return PoseEstimate(frame_id, timestamp_ns, 'INITIAL', np.eye(4), segment_id=self.segment,
@@ -213,12 +247,14 @@ class KeyframeStereoVO:
             key = last
             T, support, reason = self._motion(key, now, core.temporal(key['features'][0], features[0], self.seed))
         stages['motion'] = time.perf_counter()-mark
-        self.previous = now
+        self.previous, reported = now, last['pose']
         if T is None:
             # The new frame starts a segment with no claimed relation to the old one.
             self.key = now
             self.broken = True
             self.frames, self.matches = [], []
+            if self.relief:
+                self._start_relief(now, view.result() if view else prepare(left, right))
             if self.loops:
                 self.loops.active = False
             return PoseEstimate(frame_id, timestamp_ns, 'LOST', reason=reason,
@@ -230,7 +266,11 @@ class KeyframeStereoVO:
         source = key['id']
         if self.window and self.count % self.every == 0:
             mark = time.perf_counter()
-            self._refine_window(key, now, T, core.used)
+            if self.relief:
+                self._refine_relief(key, now, T, core.used, view.result())
+            else:
+                self._refine_window(key, now, T, core.used)
+                reported = last['pose']  # may have moved just now if every photo is a keyframe
             stages['window'] = time.perf_counter()-mark
             if self.loops:
                 mark = time.perf_counter()
@@ -239,7 +279,7 @@ class KeyframeStereoVO:
         # A fixed schedule: parts that start on it, or resume on it, equal one continuous run even after a failure.
         self.key = now if self.count % self.every == 0 else key
         return PoseEstimate(
-            frame_id, timestamp_ns, 'TRACKING', now['pose'].copy(), np.linalg.inv(last['pose']) @ now['pose'], self.segment,
+            frame_id, timestamp_ns, 'TRACKING', now['pose'].copy(), np.linalg.inv(reported) @ now['pose'], self.segment,
             'PnP+RANSAC, refined' if support['refined'] else 'PnP+RANSAC', support['recovered'],
             support['num_inliers'], support['inlier_ratio'], support['reprojection_error'],
             latency_s=time.perf_counter()-start, stages=stages, source_id=source, corrected=self._corrected(now))

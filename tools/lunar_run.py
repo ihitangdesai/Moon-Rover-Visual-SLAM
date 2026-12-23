@@ -19,6 +19,8 @@ ROOT = Path('/mnt/e/LuSNAR/Moon_1')
 LEFT = dict(C=np.zeros(3), A=np.array([0., 0., 1.]), H=np.array([610.17784, 0., 512.]),
             V=np.array([0., 610.17784, 512.]))
 RIGHT = dict(LEFT, C=np.array([310., 0., 0.]))
+# The true middle of the photos is 511.5. The older method and all its results use 512, because its errors partly cancel with that.
+CENTRED = [dict(c, H=c['H']-[0, 0, .5], V=c['V']-[0, 0, .5]) for c in (LEFT, RIGHT)]
 
 
 def main(out, first, last):

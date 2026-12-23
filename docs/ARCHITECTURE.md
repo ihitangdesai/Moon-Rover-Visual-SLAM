@@ -5,7 +5,7 @@ Entry point: `KeyframeStereoVO.push()` in `visual_slam/keyframe_vo.py`. It measu
 leaves out stereo pairs more than 1.5 px off the common row, and refines PnP on all four images (`stereo_motion.py`). If the keyframe
 fails, the previous frame is tried once. With `window=5` (off by default) each keyframe is also matched to the two before the last one, and
 the last five keyframes and their points are refined together (`window.py`). With `loops=...` (off by default, needs the window) old places are recognised
-and the path is corrected, see below. The table describes the shared steps and the earlier baseline.
+and the path is corrected, see below. With `relief=True` (off by default, needs the window) `relief.py` does the refining instead, see below. The table describes the shared steps and the earlier baseline.
 
 Baseline: `StreamingStereoVO.push()` in `visual_slam/streaming.py`. It takes one stereo pair and returns one pose or an
 explicit loss. It runs the reference estimator in `visual_slam/slam_core.py` with parallel versions of the slow parts.
@@ -25,6 +25,15 @@ explicit loss. It runs the reference estimator in `visual_slam/slam_core.py` wit
 - **After a loss** the pose is `None`, and a new segment starts with no claimed relation to the old one.
 - **Repeatable:** the random seed is fixed per step, so an edge depends only on its two frames.
 
+## Patches of ground with their real shape
+`relief.py`, tested in the drift report. ASIFT still gives the first motion. Then:
+1. Dense stereo of the keyframe's own photo pair gives the shape of the ground inside patches of 11 x 11 pixels, in true light (brightness to the power 2.2).
+2. Each patch is moved with that shape and found again in the right photo and in the next three keyframes. Patches beyond about 16 m are looked for again after 6, 10, 15, 22 and 30 keyframes.
+3. The newest five keyframes are solved together. Older poses are held.
+4. A pose with fewer than 100 patches, for example in deep shadow, keeps ASIFT's motion. While it is among the poses that may move, up to four key photos, the shared refinement pauses for its neighbours too.
+
+It needs the image centre right to a small fraction of a pixel: 511.5 on LuSNAR, which the tools set (`CENTRED`), not the 512 of the older methods.
+
 ## Loop closure
 `loop_closer.py` stores each keyframe in a folder. `drift.py` estimates how far off the path may be (D). `loop_layer.py` picks old keyframes in reach, matches them, and accepts a match only if it lies close to its predicted
 position (at most D, 1.5 m, and 4.12 m minus D on the Moon) and two other matches agree. A GTSAM pose graph then corrects the keyframes. `pose` stays the uncorrected path, `corrected` is the pose after loop closure.
@@ -35,13 +44,16 @@ After a loss no more loops are searched. The 4.12 m is the repeat of LuSNAR's si
 |---|---|---|
 | Local map and map tracking | `local_mapping.py`, `map_tracking.py` | Works, off by default |
 | Bundle adjustment | `local_ba.py`, GTSAM | Works, off by default: position got worse |
+| Patches of ground, far landmarks | `relief.py` | Works, off by default. The most accurate version |
 | Loop closure | `loop_closer.py`, `loop_layer.py`, `drift.py` | Works, off by default |
 | Older loop closure, place recognition | `loop_closure.py`, `place_recognition.py`, `slam_enhanced.py` | **Not functional:** a loop never becomes a constraint, so the path never changes |
 
 ## Known limits
 - Errors add up. Only a recognised old place corrects the path over long distances, and only with `loops` on.
-- The keyframe version has a small steady tilt. Correcting SIFT's position error (`enable_precise_upscale`) removed part of it, the rest is open. The baseline keeps the default.
-- The keyframe version is untested on KITTI, where the 2 m limit of the 3D check would reject matches across several frames.
+- The keyframe version has a small steady tilt. Correcting SIFT's position error (`enable_precise_upscale`) removed part of it, `relief=True` removes most of the rest. The baseline keeps the default.
+- `relief=True` is tested on rendered Moon photos with perfect calibration and no sensor noise, and on two real road drives. On the road the gain is smaller.
+- `relief=True` with `loops`: the end of a drive and the shape of the path get better, but the path is turned by about .1 degrees on the way (Moon_5). The pose graph still assumes the larger drift of the older path. Global bundle adjustment is the next step.
+- On KITTI every photo has to be a keyframe (`every=1`), because the 2 m limit of the 3D check would reject matches across several frames.
 - Inlier count and pixel error are not a calibrated confidence.
 - About 1.5 to 2 s per frame on Moon images on the development laptop.
 

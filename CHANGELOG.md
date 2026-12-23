@@ -3,6 +3,14 @@
 Newest first. Git history has the detail.
 
 ## 2026-12-23
+- **Fifth code review:** 5 findings in the new drift method. Four were gaps in its test tool and are fixed. One is a known limit: a very dark photo pauses the shared refinement for up to four key photos. The method and its results are unchanged.
+- **New method in the pipeline,** off by default: `KeyframeStereoVO(window=5, relief=True)`, or `live_run ... relief`. It equals the tested offline path over a whole drive of 1,599 photos, resumes, and works with the live page. With too few patches, for example in deep shadow, ASIFT's motion is kept.
+- **As fast as before on the Moon:** the new method takes 1.5 s per photo on a laptop, like the old one, and 1.6 instead of 1.2 s on the road. Its work runs in one thread now, because several threads had slowed it down.
+- **Known weakness:** with loop closure on top, the end of the Moon_5 drive fits better (1.2 instead of 9.8 cm off), but the average error from the start grows from 4.8 to 15.8 cm. The correction still assumes the older, larger drift. Global bundle adjustment is the next step.
+- **Final drift test passed:** on two Moon drives never used before, the average error falls from 16.5 to 2.2 cm without loop closure. 50% lower was needed, 87% was reached.
+- **Cause of the drift found:** small rocks and bumps were treated as flat ground. A new method that uses their real shape and holds on to far landmarks lowers the average error on Moon_2 to 5 from 43.9 to 5.1 cm without loops. Not proven yet, not in the pipeline.
+- **Three fixes for the Moon drift failed their mark:** the best lowers the average error by 3.9%, 20% was needed. Nothing adopted.
+- **Less drift started:** a study found the image centre half a pixel off and a steady distance-dependent error in the stereo matches. Three fixes are being tested, stereo camera only.
 - **Fourth code review:** 6 findings in loop closure, all fixed. No result changed.
 - **Step 4 done, loop closure in the pipeline,** off by default: `KeyframeStereoVO(window=5, loops=...)`, or `live_run ... loops`. It equals the offline result, resumes, and leaves the original path unchanged. The live page shows the loops.
 - **Moon_5, second attempt passed** with a new distance limit: average error .48 to .08 m, no false loop. Not an unseen test, because the limit was changed after the first attempt.
