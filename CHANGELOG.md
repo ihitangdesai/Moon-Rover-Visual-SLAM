@@ -3,6 +3,8 @@
 Newest first. Git history has the detail.
 
 ## 2026-12-23
+- **Step 4 done, loop closure in the pipeline,** off by default: `KeyframeStereoVO(window=5, loops=...)`, or `live_run ... loops`. It equals the offline result, resumes, and leaves the original path unchanged. The live page shows the loops.
+- **Moon_5, second attempt passed** with a new distance limit: average error .48 to .08 m, no false loop. Not an unseen test, because the limit was changed after the first attempt.
 - **Final Moon test of loop closure failed:** on Moon_5 no loop was accepted, because the estimated drift was just above the safety limit. The path itself is good, .48 m average error over 415 m.
 - **Final road test of loop closure passed:** average error on KITTI 00 falls from 51.5 to 8.9 m, with no false loop among 2,531.
 

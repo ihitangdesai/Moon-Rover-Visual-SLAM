@@ -54,11 +54,11 @@ speed last. [Full architecture](docs/ARCHITECTURE.md)
 | 3D map for display | ✅ Working |
 | Local map: refining five key photos together | ✅ Working, optional |
 | Height: paths end too low | 🔬 Open |
-| Loop closure: recognising a place and correcting the path | ⬜ Not working yet |
+| Loop closure: recognising a place and correcting the path | ✅ Working, optional |
 | Finding itself again after getting lost | ⬜ Planned |
 | Real time | ⬜ Planned last. Now about 1.5 s per photo on a laptop |
 
-Until loop closure works, this is visual odometry with a map, not complete SLAM. [Roadmap](docs/ROADMAP.md)
+Loop closure works in the pipeline, off by default. Finding itself again after a loss is still missing, so this is not complete SLAM yet. [Roadmap](docs/ROADMAP.md)
 
 ## How the work is done
 
