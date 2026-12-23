@@ -3,6 +3,7 @@
 Newest first. Git history has the detail.
 
 ## 2026-12-23
+- **Cause of the drift found:** small rocks and bumps were treated as flat ground. A new method that uses their real shape and holds on to far landmarks lowers the average error on Moon_2 to 5 from 43.9 to 5.1 cm without loops. Not proven yet, not in the pipeline.
 - **Three fixes for the Moon drift failed their mark:** the best lowers the average error by 3.9%, 20% was needed. Nothing adopted.
 - **Less drift started:** a study found the image centre half a pixel off and a steady distance-dependent error in the stereo matches. Three fixes are being tested, stereo camera only.
 - **Fourth code review:** 6 findings in loop closure, all fixed. No result changed.
