@@ -3,6 +3,7 @@
 Newest first. Git history has the detail.
 
 ## 2026-12-23
+- **Three fixes for the Moon drift failed their mark:** the best lowers the average error by 3.9%, 20% was needed. Nothing adopted.
 - **Less drift started:** a study found the image centre half a pixel off and a steady distance-dependent error in the stereo matches. Three fixes are being tested, stereo camera only.
 - **Fourth code review:** 6 findings in loop closure, all fixed. No result changed.
 - **Step 4 done, loop closure in the pipeline,** off by default: `KeyframeStereoVO(window=5, loops=...)`, or `live_run ... loops`. It equals the offline result, resumes, and leaves the original path unchanged. The live page shows the loops.
