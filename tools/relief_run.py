@@ -26,7 +26,7 @@ from tools.live_view import KITTI, LUSNAR, LiveView, true_path
 from tools.loop_features import SEEDS, estimator, load
 from tools.lunar_run import LEFT, RIGHT
 from tools.stream_replay import quiet
-from visual_slam.relief import ReliefWindow, prepare
+from visual_slam.relief import ReliefWindow, corners, prepare
 from visual_slam.stereo_motion import triangulate
 
 RESULTS, STEP = Path('/mnt/e/LuSNAR_results'), 5  # on the Moon every fifth photo is a key photo
@@ -148,15 +148,18 @@ class Shown:
         self.view = LiveView(self.vo, self.seen, r.name, first, r.count-1, size, r.camera[0], r.camera[2], pitch, note='relief patches')
 
     def frame(self, k, pair, relief, given, seconds):
-        q, before = np.zeros((0, 4)), np.zeros((0, 4))
+        q, before = np.zeros((0, 4)), None
         if k:
             old = relief.keyframes[k-1]
             q, found = old.seen[1]
             q, before = q[found], old.seen[0][0][found]
+        if not len(q):  # the first photo: its corners, with the disparity of the ground there
+            at = corners(relief.view.light, relief.view.found)
+            q, before = np.c_[at, at-np.c_[relief.view.disparity[at[:, 1], at[:, 0]], np.zeros(len(at))]], None
         keys = [([cv.KeyPoint(float(x), float(y), 1.) for x, y in q[:, c:c+2]], None) for c in (0, 2)]
         self.vo.previous = dict(features=keys, points=(1000*triangulate(q, *self.r.camera), [(i, i) for i in range(len(q))]))
         self.seen.clear()
-        if len(q):
+        if before is not None:
             flow = np.c_[before[:, :2], q[:, :2]].astype(np.float32)
             self.seen.update(temporal=flow, motion=flow, inlier=np.ones(len(q), bool))
         self.view.frame(SimpleNamespace(
@@ -184,19 +187,26 @@ def drive(r, file, seed, threads, live=''):
     if began != made:
         raise SystemExit(f'{state} was made by other code. Remove it to start again')
     view = Shown(r, len(given)) if live else None
-    with ThreadPoolExecutor(threads) as pool:
+
+    def ready(k):
+        pair, start = r.photo(k), time.perf_counter()
+        view = prepare(*pair)
+        return pair, view, time.perf_counter()-start
+    with ThreadPoolExecutor(threads) as pool, ThreadPoolExecutor(1) as early:
+        ahead = early.submit(ready, len(given))
         for k in range(len(given), r.count):
-            pair, found, T, used = r.photo(k), {}, None, None
+            (pair, photos, spent), T, used = ahead.result(), None, None
+            if k+1 < r.count:  # prepared while photo k is still in work, but given to the method only in its turn
+                ahead = early.submit(ready, k+1)
             if k:
                 with np.load(r.motion(k)) as z:
-                    found = {n: z[n] for n in z.files if n.endswith(str(seed))}
-                T, used = found.get(f'T{seed}'), found.get(f'used{seed}')
+                    T, used = (z[n] if n in z.files else None for n in (f'T{seed}', f'used{seed}'))
                 if T is None:
                     lost = k
                     break
             start = time.perf_counter()
-            given.append(relief.add(prepare(*pair), T, used, run=pool.map))
-            seconds.append(time.perf_counter()-start)
+            given.append(relief.add(photos, T, used, run=pool.map))
+            seconds.append(spent+time.perf_counter()-start)
             if view:
                 view.frame(k, pair, relief, given, seconds[-1])
             if k % KEEP == 0 and k:
