@@ -11,24 +11,31 @@ project as a research intern at ISRO, India's space agency, and am developing it
 
 ## Result so far
 
-On four routes of simulated Moon (LuSNAR), with every photo tracked:
+Two routes of simulated Moon (LuSNAR) were kept closed until the new method was finished, then scored once:
 
-| Measure | Moon_1, 261 m | Moon_2, 343 m | Moon_3, 256 m | **Moon_4, 291 m, final test** |
-|---|---|---|---|---|
-| **Position error at the end** | **0.48 m** (0.18% of the distance) | **0.81 m** (0.24%) | **1.14 m** (0.45%) | **0.61 m** (0.21%) |
-| Average position error (RMS) | 0.23 m | 0.43 m | 0.45 m | 0.40 m |
-| Direction error at the end | 0.22° | 0.60° | 0.73° | 0.48° |
+| Average position error (RMS) | Before | **Now** |
+|---|---|---|
+| **Moon_6, final test** | 17.6 cm | **2.7 cm** |
+| **Moon_7, final test** | 15.5 cm | **1.7 cm** |
+| Moon_2, 343 m | 43.5 cm | 4.6 cm |
+| Moon_3, 256 m | 44.9 cm | 6.9 cm |
+| Moon_4, 291 m | 39.6 cm | 10.2 cm |
+| Moon_5, 415 m | 47.5 cm | 4.7 cm |
+| Moon_1, 261 m | 23.1 cm | 23.5 cm, see below |
 
-The first version, measured from photo to photo, ended 3.90 m off on Moon_1 and 2.90 m off on Moon_2.
+**What changed:** small rocks and bumps used to be treated as flat ground, which tilted the path a little with every photo. The
+new method uses their real shape and holds on to landmarks far away.
 
-- **Conditions:** averages over five random seeds, at every fifth photo, with the local map on (`map` below, off by default).
-- **A fair test:** Moon_1 to 3 were used to choose the method. Moon_4 was opened only afterwards and scored once. There the local map cut the
-  average error from 0.54 to 0.40 m.
-- **From recorded matches:** the table is computed offline. The full pipeline then ran all four routes with one seed and gave the same motion.
-- **Still weak:** every path ends too low, and the reason is not fully known. All images are simulated.
+- **Conditions:** averages over five random seeds, at every fifth photo, without loop closure. No photo was lost. The new method is
+  `relief` below, off by default.
+- **Moon_1 did not improve:** in one stretch the supplied true path disagrees with the photos, so it cannot show the gain.
+- **On real roads (KITTI),** where these methods are much less accurate: 21.1 to 7.7 m on sequence 05, 7.6 to 5.0 m on 06.
+- **From recorded matches:** the table is computed offline. The full pipeline then drove all of Moon_5 with one seed and gave the same path.
+- **Still weak:** loop closure and the new method do not work well together yet. On Moon_5 the average error grows from 4.8 to
+  15.8 cm with both on (one seed). All Moon images are simulated.
 
 The true path is used only for scoring, never by the estimator, and the estimate is not stretched or fitted to it.
-The chart shows one run.
+The chart above shows one earlier run, before the new method.
 
 ## How it works
 
@@ -53,7 +60,8 @@ speed last. [Full architecture](docs/ARCHITECTURE.md)
 | Motion from two cameras (stereo visual odometry) | ✅ Working |
 | 3D map for display | ✅ Working |
 | Local map: refining five key photos together | ✅ Working, optional |
-| Height: paths end too low | 🔬 Open |
+| Less drift: real shape of the ground, far landmarks | ✅ Working, optional |
+| Refining the whole path at once (global bundle adjustment) | ⬜ Next |
 | Loop closure: recognising a place and correcting the path | ✅ Working, optional |
 | Finding itself again after getting lost | ⬜ Planned |
 | Real time | ⬜ Planned last. Now about 1.5 s per photo on a laptop |
@@ -79,6 +87,7 @@ python3.11 -m venv .venv
 tools/check.sh                                     # all tests, in parallel
 .venv/bin/python -m tools.live_run Moon_1 0 200    # run the pipeline and watch it live
 .venv/bin/python -m tools.live_run Moon_1 0 200 map    # the same with the local map
+.venv/bin/python -m tools.live_run Moon_1 0 200 relief # the new method, most accurate
 .venv/bin/python -m tools.serve_site               # project site at localhost:8420
 ```
 
