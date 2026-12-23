@@ -159,13 +159,17 @@ class Patches:
 
 
 @dataclass
-class Photo:
-    """What the next keyframe needs of the newest photo pair."""
-    light: np.ndarray
-    right: np.ndarray  # enlarged
+class View:
+    """A photo pair, ready for matching. Needs no motion, so it can be prepared while ASIFT still works."""
+    light: np.ndarray  # left
+    large: list  # left and right, enlarged
     disparity: np.ndarray
     found: np.ndarray
-    asift: np.ndarray  # left pixels ASIFT's motion used
+
+
+def prepare(left, right):
+    lights = [light(x) for x in (left, right)]
+    return View(lights[0], [enlarge(x) for x in lights], *ground_shape((left, right), lights))
 
 
 @dataclass
@@ -191,36 +195,37 @@ class ReliefWindow:
         if window <= max(NEXT):
             raise ValueError(f'The window must hold more than {max(NEXT)} keyframes')
         self.camera, self.seed, self.window = camera, seed, window
-        self.poses, self.keyframes, self.newest, self.notes = [], {}, None, []
+        self.poses, self.keyframes, self.notes = [], {}, []
+        self.view, self.asift = None, np.zeros((0, 2))  # of the newest keyframe: its photos, and the left pixels ASIFT used
 
-    def add(self, left, right, motion=None, pixels=None, run=map):
+    def add(self, view, motion=None, pixels=None, run=map):
         """The next keyframe. Returns its pose.
 
-        motion: ASIFT's, from this camera to the last one. pixels: the n x 8 pixels it used, last keyframe first.
+        view: from prepare(). motion: ASIFT's, from this camera to the last one. pixels: the n x 8 pixels it used, last
+        keyframe first.
         """
-        lights, j = [light(x) for x in (left, right)], len(self.poses)
-        large = [enlarge(x) for x in lights]
-        now = Photo(lights[0], large[1], *ground_shape((left, right), lights), np.zeros((0, 2)))
+        j = len(self.poses)
         if j == 0:
             self.poses.append(np.eye(4))
         else:
-            now.asift = pixels[:, 4:6]
-            self.keyframes[j-1] = self._keyframe(self.newest, pixels[:, :2], run)
-            T, moved = self._motion(j, large, motion, run)
+            self.keyframes[j-1] = self._keyframe(pixels[:, :2], run)
+            self.asift = pixels[:, 4:6]
+            T, moved = self._motion(j, view.large, motion, run)
             self.poses.append(self.poses[-1] @ T)
-            self._look_back(j, large, run)
+            self._look_back(j, view.large, run)
             self.notes.append((moved, *self._refine(j)))
-        self.newest = now
+        self.view = view
         return self.poses[-1].copy()
 
-    def _keyframe(self, photo, ahead, run):
+    def _keyframe(self, ahead, run):
         """The last keyframe with its patches. Its ASIFT points are complete now: from the motions to it and from it."""
-        at = np.unique(np.r_[photo.asift.round().astype(int), ahead.round().astype(int), corners(photo.light, photo.found)], axis=0)
-        height, width = photo.light.shape
+        view = self.view
+        at = np.unique(np.r_[self.asift.round().astype(int), ahead.round().astype(int), corners(view.light, view.found)], axis=0)
+        height, width = view.light.shape
         at = at[((at > EDGE) & (at < (width-EDGE-1, height-EDGE-1))).all(1)]
-        patches, side = Patches(self.camera, photo.light, photo.disparity, at), 2*HALF+1
-        measured = cv.blur(photo.found.astype(np.float32), (side, side))[at[:, 1], at[:, 0]] >= .8
-        right, found, alike = patches.find(photo.right, np.eye(4), True, measured, run)
+        patches, side = Patches(self.camera, view.light, view.disparity, at), 2*HALF+1
+        measured = cv.blur(view.found.astype(np.float32), (side, side))[at[:, 1], at[:, 0]] >= .8
+        right, found, alike = patches.find(view.large[1], np.eye(4), True, measured, run)
         with np.errstate(invalid='ignore'):
             good = found & (alike > ALIKE) & (np.abs(right[:, 1]-at[:, 1]) < 1)
             return Keyframe(patches, good, good & (at[:, 0]-right[:, 0] < FAR), {0: (np.c_[at, right], good)})

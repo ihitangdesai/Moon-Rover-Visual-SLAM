@@ -7,7 +7,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from tests.test_window import CAM as LARGE, drive as scene, pairs, rough
-from visual_slam.relief import FINE, LATER, Patches, ReliefWindow, corners, enlarge, ground_shape, light
+from visual_slam.relief import FINE, LATER, Patches, ReliefWindow, corners, enlarge, ground_shape, light, prepare
 from visual_slam.window import join_tracks, solve_held, solve_window
 
 CAMERA, SIZE = (300., (199.5, 149.5), .31), (300, 400)  # focal length, centre, baseline; rows, columns
@@ -99,7 +99,7 @@ def drive():
 def follow(count=KEYS, seed=42, run=map):
     poses, photos, motions, used = drive()
     w = ReliefWindow(CAMERA, seed)
-    given = [w.add(*photos[k], motions[k], used[k], run=run) for k in range(count)]
+    given = [w.add(prepare(*photos[k]), motions[k], used[k], run=run) for k in range(count)]
     return w, np.array(given)
 
 
@@ -177,7 +177,7 @@ class ReliefTests(unittest.TestCase):
         T[2, 3] = 1
         w = ReliefWindow(CAMERA)
         for k in range(3):
-            pose = w.add(black, black, T, np.zeros((0, 8)))
+            pose = w.add(prepare(black, black), T, np.zeros((0, 8)))
         self.assertEqual(pose[2, 3], 2)
         self.assertEqual([tuple(n) for n in w.notes], [(False, False, 0, 0)]*2)
         with self.assertRaises(ValueError):

@@ -26,7 +26,7 @@ from tools.live_view import KITTI, LUSNAR, LiveView, true_path
 from tools.loop_features import SEEDS, estimator, load
 from tools.lunar_run import LEFT, RIGHT
 from tools.stream_replay import quiet
-from visual_slam.relief import ReliefWindow
+from visual_slam.relief import ReliefWindow, prepare
 from visual_slam.stereo_motion import triangulate
 
 RESULTS, STEP = Path('/mnt/e/LuSNAR_results'), 5  # on the Moon every fifth photo is a key photo
@@ -179,8 +179,10 @@ def path(out, name, seed, threads=2, live=''):
 
 def drive(r, file, seed, threads, live=''):
     """r: count, camera, photo(k) and motion(k). Saves the pose of every key photo as given on arrival, or where the path was lost."""
-    state, lost = file.with_suffix('.pkl'), 0
-    relief, given, seconds = pickle.loads(state.read_bytes()) if state.exists() else (ReliefWindow(r.camera, seed), [], [])
+    state, lost, made = file.with_suffix('.pkl'), 0, code()
+    began, relief, given, seconds = pickle.loads(state.read_bytes()) if state.exists() else (made, ReliefWindow(r.camera, seed), [], [])
+    if began != made:
+        raise SystemExit(f'{state} was made by other code. Remove it to start again')
     view = Shown(r, len(given)) if live else None
     with ThreadPoolExecutor(threads) as pool:
         for k in range(len(given), r.count):
@@ -193,18 +195,18 @@ def drive(r, file, seed, threads, live=''):
                     lost = k
                     break
             start = time.perf_counter()
-            given.append(relief.add(*pair, T, used, run=pool.map))
+            given.append(relief.add(prepare(*pair), T, used, run=pool.map))
             seconds.append(time.perf_counter()-start)
             if view:
                 view.frame(k, pair, relief, given, seconds[-1])
             if k % KEEP == 0 and k:
                 new = state.with_suffix('.tmp')
-                new.write_bytes(pickle.dumps((relief, given, seconds), protocol=5))
+                new.write_bytes(pickle.dumps((made, relief, given, seconds), protocol=5))
                 new.replace(state)
     if view:
         view.view.close()
     new = file.with_suffix('.tmp.npz')
-    np.savez(new, given=np.array(given), final=np.array(relief.poses), notes=np.array(relief.notes), seconds=np.array(seconds), lost=lost)
+    np.savez(new, given=np.array(given), final=np.array(relief.poses), notes=np.array(relief.notes), seconds=np.array(seconds), lost=lost, code=made)
     new.replace(file)
     state.unlink(missing_ok=True)
 
@@ -240,6 +242,8 @@ def report(out, part):
         paths = {}
         for s in SEEDS:
             with np.load(out/'new'/f'{name}_{s}.npz') as z:
+                if str(z['code']) != code():
+                    raise SystemExit(f'{name} seed {s} was made by other code')
                 paths[s] = None if z['lost'] else z['given'], z['notes'], z['seconds']
         present, truth = {s: r.present(s) for s in SEEDS}, r.truth()  # the true path is opened after all paths are finished
         old, new = ([None if P is None else measure(P, truth) for P in x] for x in (present.values(), [p[0] for p in paths.values()]))

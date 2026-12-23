@@ -77,14 +77,16 @@ class ReliefRunTests(unittest.TestCase):
                 stop = 5
                 with self.assertRaises(Stop):
                     run.drive(r, out/'two.npz', 42, 2)
-                self.assertEqual(len(pickle.loads((out/'two.pkl').read_bytes())[1]), 4)
+                self.assertEqual(len(pickle.loads((out/'two.pkl').read_bytes())[2]), 4)
+                with patch.object(run, 'code', lambda: 'another'), self.assertRaises(SystemExit):
+                    run.drive(r, out/'two.npz', 42, 2)
                 stop, seen[:] = None, []
                 run.drive(r, out/'two.npz', 42, 2)
             self.assertEqual(seen, [4, 5, 6, 7])
             with np.load(out/'one.npz') as a, np.load(out/'two.npz') as b:
                 np.testing.assert_array_equal(a['given'], b['given'])
                 np.testing.assert_array_equal(a['final'], b['final'])
-                self.assertEqual((len(a['given']), int(a['lost'])), (8, 0))
+                self.assertEqual((len(a['given']), int(a['lost']), str(b['code'])), (8, 0, run.code()))
             self.assertFalse((out/'two.pkl').exists())
             np.savez(out/'6.npz', lost42='No valid PnP motion')
             run.drive(r, out/'three.npz', 42, 2)
