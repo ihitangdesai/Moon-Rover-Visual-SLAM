@@ -93,7 +93,7 @@ class ReliefRunTests(unittest.TestCase):
         with TemporaryDirectory() as out:
             out, seen = Path(out), []
             for k in range(1, 8):
-                np.savez(out/f'{k}.npz', T42=motions[k], used42=used[k], refined42=True)
+                np.savez(out/f'{k}.npz', T42=motions[k], used42=used[k], refined42=True, code=run.code())
 
             def photo(k):
                 seen.append(k)
@@ -118,10 +118,63 @@ class ReliefRunTests(unittest.TestCase):
                 np.testing.assert_array_equal(a['final'], b['final'])
                 self.assertEqual((len(a['given']), int(a['lost']), str(b['code'])), (8, 0, run.code()))
             self.assertFalse((out/'two.pkl').exists())
-            np.savez(out/'6.npz', lost42='No valid PnP motion')
+            np.savez(out/'6.npz', lost42='No valid PnP motion', code=run.code())
             run.drive(r, out/'three.npz', 42)
             with np.load(out/'three.npz') as c:
                 self.assertEqual((len(c['given']), int(c['lost'])), (6, 6))
+            np.savez(out/'1.npz', lost42='No valid PnP motion', code=run.code())  # lost at once: the notes stay a table
+            run.drive(r, out/'four.npz', 42)
+            with np.load(out/'four.npz') as c:
+                self.assertEqual((c['notes'].shape, int(c['lost'])), ((0, 5), 1))
+            for old in (dict(code='another'), {}):  # motions of other code are refused, not replaced
+                np.savez(out/'1.npz', T42=motions[1], used42=used[1], **old)
+                before = (out/'1.npz').read_bytes()
+                with self.assertRaises(SystemExit):
+                    run.drive(r, out/'five.npz', 42)
+                with patch.object(run, 'Route', lambda *a: r), self.assertRaises(SystemExit):
+                    run.motions(out, 'Moon_2', 1, 1)
+                self.assertEqual((out/'1.npz').read_bytes(), before)
+                self.assertFalse((out/'five.npz').exists())
+
+    def test_the_fingerprint_covers_cameras_and_settings(self):
+        read, now = Path.read_bytes, run.code()
+        for name in ('lunar_run.py', 'loop_features.py', 'drift_arms.py', 'relief_run.py', 'relief.py'):
+            with patch.object(Path, 'read_bytes', lambda p: read(p)+(b'#' if p.name == name else b'')):
+                self.assertNotEqual(run.code(), now, name)
+
+    def test_no_true_path_is_opened_before_all_paths_are_there(self):
+        P, opened = np.tile(np.eye(4), (30, 1, 1)), []
+        P[:, 2, 3] = np.arange(30)
+
+        class Fake:
+            count = 30
+
+            def __init__(self, out, name):
+                self.name = name
+
+            def present(self, seed):
+                return P
+
+            def truth(self):
+                opened.append(self.name)
+                return P
+        with TemporaryDirectory() as out, patch.object(run, 'Route', Fake):
+            out = Path(out)
+            (out/'new').mkdir()
+
+            def write(name, s, lost=0):
+                n = 1 if lost else 30
+                np.savez(out/f'new/{name}_{s}.npz', given=P[:n], notes=np.ones((n-1, 5), int), seconds=np.ones(n), lost=lost, code=run.code())
+            for s in run.SEEDS:
+                write('Moon_6', s)
+            with self.assertRaises(FileNotFoundError):
+                run.report(out, 'final')
+            self.assertEqual(opened, [])
+            for s in run.SEEDS:
+                write('Moon_7', s, lost=int(s == 42))  # lost at the first motion: a failed mark, not a crash
+            run.report(out, 'final')
+            self.assertEqual(opened, ['Moon_6', 'Moon_7'])
+            self.assertFalse(json.loads((out/'report_final.json').read_text())['marks']['no_lost_step'])
 
 
 if __name__ == '__main__':

@@ -30,7 +30,7 @@ explicit loss. It runs the reference estimator in `visual_slam/slam_core.py` wit
 1. Dense stereo of the keyframe's own photo pair gives the shape of the ground inside patches of 11 x 11 pixels, in true light (brightness to the power 2.2).
 2. Each patch is moved with that shape and found again in the right photo and in the next three keyframes. Patches beyond about 16 m are looked for again after 6, 10, 15, 22 and 30 keyframes.
 3. The newest five keyframes are solved together. Older poses are held.
-4. A pose with fewer than 100 patches, for example in deep shadow, keeps ASIFT's motion.
+4. A pose with fewer than 100 patches, for example in deep shadow, keeps ASIFT's motion. While it is among the poses that may move, up to four key photos, the shared refinement pauses for its neighbours too.
 
 It needs the image centre right to a small fraction of a pixel: 511.5 on LuSNAR, which the tools set (`CENTRED`), not the 512 of the older methods.
 

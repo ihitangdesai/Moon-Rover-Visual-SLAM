@@ -3,6 +3,7 @@
 Newest first. Git history has the detail.
 
 ## 2026-12-23
+- **Fifth code review:** 5 findings in the new drift method. Four were gaps in its test tool and are fixed. One is a known limit: a very dark photo pauses the shared refinement for up to four key photos. The method and its results are unchanged.
 - **New method in the pipeline,** off by default: `KeyframeStereoVO(window=5, relief=True)`, or `live_run ... relief`. It equals the tested offline path over a whole drive of 1,599 photos, resumes, and works with the live page. With too few patches, for example in deep shadow, ASIFT's motion is kept.
 - **As fast as before on the Moon:** the new method takes 1.5 s per photo on a laptop, like the old one, and 1.6 instead of 1.2 s on the road. Its work runs in one thread now, because several threads had slowed it down.
 - **Known weakness:** with loop closure on top, the end of the Moon_5 drive fits better (1.2 instead of 9.8 cm off), but the average error from the start grows from 4.8 to 15.8 cm. The correction still assumes the older, larger drift. Global bundle adjustment is the next step.

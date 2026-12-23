@@ -34,13 +34,20 @@ from visual_slam.stereo_motion import triangulate
 RESULTS, STEP = Path('/mnt/e/LuSNAR_results'), 5  # on the Moon every fifth photo is a key photo
 MOON, OTHER, ROAD, FINAL = ('Moon_1', 'Moon_2', 'Moon_3', 'Moon_4'), ('Moon_5',), ('KITTI_05', 'KITTI_06'), ('Moon_6', 'Moon_7')
 KEEP = 200  # key photos between two saved states
+DECIDE = 'drift_arms', 'kitti_dataset', 'loop_features', 'lunar_run', 'relief_run', 'tilt_record'  # tools with cameras, settings, seeds and features
 
 
 def code():
     """Fingerprint of everything that decides the new path."""
     root = Path(__file__).resolve().parents[1]
-    files = sorted((root/'visual_slam').glob('*.py'))+[Path(__file__).resolve()]
+    files = sorted((root/'visual_slam').glob('*.py'))+[root/'tools'/f'{n}.py' for n in DECIDE]
     return hashlib.sha256(b''.join(f.read_bytes() for f in files)).hexdigest()
+
+
+def same_code(file, z, made):
+    """Stops at a motion file of other code. It is never replaced, because it may belong to a finished study."""
+    if 'code' not in z.files or str(z['code']) != made:
+        raise SystemExit(f'{file} was made by other code. Use a new OUT folder')
 
 
 def allowed(out, name):
@@ -108,7 +115,13 @@ class Route:
 def motions(out, name, first, last):
     """ASIFT's motion from every key photo to the last one, as in the pipeline, and the pixels it used."""
     r = Route(out, name)
-    todo = [k for k in range(max(int(first), 1), min(int(last), r.count-1)+1) if not r.motion(k).exists()]
+    made, todo = code(), []
+    for k in range(max(int(first), 1), min(int(last), r.count-1)+1):
+        if r.motion(k).exists():
+            with np.load(r.motion(k)) as z:
+                same_code(r.motion(k), z, made)
+        else:
+            todo.append(k)
     r.motion(0).parent.mkdir(parents=True, exist_ok=True)
     cv.setNumThreads(1)
     vo = estimator(2, r.cameras, every=1)
@@ -134,7 +147,7 @@ def motions(out, name, first, last):
             else:
                 data[f'lost{s}'] = str(reason)
         new = r.motion(k).with_suffix('.tmp.npz')
-        np.savez(new, **data)
+        np.savez(new, code=made, **data)
         new.replace(r.motion(k))
     vo.close()
     print('done', name, first, last)
@@ -201,6 +214,7 @@ def drive(r, file, seed, live=''):
                 ahead = early.submit(ready, k+1)
             if k:
                 with np.load(r.motion(k)) as z:
+                    same_code(r.motion(k), z, made)
                     T, used = (z[n] if n in z.files else None for n in (f'T{seed}', f'used{seed}'))
                 if T is None:
                     lost = k
@@ -217,7 +231,7 @@ def drive(r, file, seed, live=''):
     if view:
         view.view.close()
     new = file.with_suffix('.tmp.npz')
-    np.savez(new, given=np.array(given), final=np.array(relief.poses), notes=np.array(relief.notes), seconds=np.array(seconds), lost=lost, code=made)
+    np.savez(new, given=np.array(given), final=np.array(relief.poses), notes=np.array(relief.notes, int).reshape(-1, 5), seconds=np.array(seconds), lost=lost, code=made)
     new.replace(file)
     state.unlink(missing_ok=True)
 
@@ -247,7 +261,7 @@ def judge(rows, part):
 
 def report(out, part):
     from tools.window_score import measure
-    out, rows, detail = Path(out), {}, {}
+    out, rows, detail, ready = Path(out), {}, {}, {}
     for name in MOON+OTHER+ROAD if part == 'used' else FINAL:
         r = Route(out, name)
         paths = {}
@@ -256,7 +270,9 @@ def report(out, part):
                 if str(z['code']) != code():
                     raise SystemExit(f'{name} seed {s} was made by other code')
                 paths[s] = None if z['lost'] else z['given'], z['notes'], z['seconds']
-        present, truth = {s: r.present(s) for s in SEEDS}, r.truth()  # the true path is opened after all paths are finished
+        ready[name] = r, paths, {s: r.present(s) for s in SEEDS}
+    for name, (r, paths, present) in ready.items():  # true paths are opened only here, when the paths of all routes are there
+        truth = r.truth()
         old, new = ([None if P is None else measure(P, truth) for P in x] for x in (present.values(), [p[0] for p in paths.values()]))
         rows[name] = [[None if m is None else m['ate'] for m in x] for x in (old, new)]
         notes = np.concatenate([p[1] for p in paths.values()])
