@@ -43,8 +43,8 @@ def join_tracks(matches):
     return np.unique(group[keep], return_inverse=True)[1], where[keep], pixels[keep]
 
 
-def solve_window(poses, point, frame, pixels, f, c, b, scale=1., steps=20):
-    """Returns (poses, information of the free poses, converged)."""
+def solve_window(poses, point, frame, pixels, f, c, b, scale=1., steps=20, sigma=None):
+    """Returns (poses, information of the free poses, converged). sigma: expected error per row of pixels, 1 for all if None."""
     poses = np.array(poses, float)
     fail = poses, None, False
     d = pixels[:, 0]-pixels[:, 2]
@@ -78,6 +78,7 @@ def solve_window(poses, point, frame, pixels, f, c, b, scale=1., steps=20):
     ids, p = np.unique(point[keep], return_inverse=True)
     k, uv, X = frame[keep], pixels[keep], X[ids]
     n = len(ids)
+    weight = None if sigma is None else 1/np.asarray(sigma, float)[keep]
 
     def evaluate(R, t, X):
         RX = np.einsum('nij,nj->ni', R[k], X[p])
@@ -86,6 +87,8 @@ def solve_window(poses, point, frame, pixels, f, c, b, scale=1., steps=20):
             return None
         q, J = _project(Y, f, c, b)
         r = uv-q
+        if weight is not None:
+            r, J = r*weight[:, None], J*weight[:, None, None]
         s = np.bincount(p, (r**2).sum(1), n)
         return r, J, RX, s, scale**2*np.log1p(s/scale**2).sum()
     now, damping = evaluate(R, t, X), 1e-6

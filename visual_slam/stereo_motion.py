@@ -23,19 +23,22 @@ def triangulate(obs, f, c, b):
     return np.c_[(obs[:, 0]-c[0])*z/f, (obs[:, 1]+obs[:, 3]-2*c[1])/2*z/f, z]
 
 
-def refine(source, target, T, f, c, b, scale=1., steps=20):
+def refine(source, target, T, f, c, b, scale=1., steps=20, sigma=None):
     """Refine increment T (target camera to source camera, metres).
 
     source and target are n x 4 pixels (uL, vL, uR, vR). Returns (T, converged).
+    sigma: expected error of each match, 1 for all if None.
     """
     good = (source[:, 0]-source[:, 2] > .1) & (target[:, 0]-target[:, 2] > .1)
     source, target = source[good], target[good]
+    weight = None if sigma is None else 1/np.asarray(sigma, float)[good]
     W = np.linalg.inv(T)
     R, t = W[:3, :3], W[:3, 3]
     X = triangulate(source, f, c, b)
     # One point behind or almost inside a camera must not cost the whole frame its refinement.
     good = (X[:, 2] > .1) & ((X @ R.T+t)[:, 2] > .1)
     source, target, X = source[good], target[good], X[good]
+    weight = None if weight is None else weight[good]
     if len(source) < 6:
         return T, False
 
@@ -45,6 +48,8 @@ def refine(source, target, T, f, c, b, scale=1., steps=20):
             return None
         (a, Ja), (d, Jd) = _project(X, f, c, b), _project(Y, f, c, b)
         r = np.concatenate([source-a, target-d], 1)
+        if weight is not None:
+            r, Ja, Jd = r*weight[:, None], Ja*weight[:, None, None], Jd*weight[:, None, None]
         return r, Ja, Jd, X @ R.T, scale**2*np.log1p((r**2).sum(1)/scale**2).sum()
 
     # Points first: a good start keeps the joint problem close to linear.
