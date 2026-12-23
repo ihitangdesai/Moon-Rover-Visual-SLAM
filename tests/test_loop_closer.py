@@ -93,6 +93,31 @@ class LoopCloserTests(unittest.TestCase):
             self.assertTrue(complete(out, [b'']*10, 10, True))
             self.assertFalse(complete(out, [b'']*9, 10, True))
 
+    def test_after_a_fallback_the_corrected_path_takes_every_refinement(self):
+        vo = self.looped()
+        motion, gone = vo._motion, []
+
+        def fails_once(source, now, temporal):
+            if gone and (source['id'], now['id']) == gone[0]:
+                return None, None, 'made to fail'
+            return motion(source, now, temporal)
+        vo._motion = fails_once
+        i = 0
+        while not vo.loops.closed:
+            vo.push(i, i, *scene(SHIFTS[i]))
+            i += 1
+        layer, x = vo.loops.layer, SHIFTS[i-1]
+        layer._search = lambda: None  # no new loop may hide the difference
+        self.assertEqual((i-1) % 2, 0)
+        gone.append((i-1, i+1))
+        vo.push(i, i, *scene(x-5))
+        self.assertEqual(vo.push(i+1, i+1, *scene(x-10)).source_id, i)
+        k, given, fixed = len(layer.path)-1, layer.input[-1].copy(), layer.path[-1].copy()
+        for j in (2, 3):
+            vo.push(i+j, i+j, *scene(x-5*j-5))
+        self.assertGreater(np.abs(layer.input[k]-given).max(), 1e-6)  # refined afterwards
+        np.testing.assert_allclose(np.linalg.inv(fixed) @ layer.path[k], np.linalg.inv(given) @ layer.input[k], atol=1e-9)
+
     def test_a_loss_stops_loops_and_keeps_the_path(self):
         vo = self.looped()
         for i in range(4):

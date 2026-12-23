@@ -196,6 +196,18 @@ class LoopLayerTests(unittest.TestCase):
         layer.add(P, points, search=False)
         np.testing.assert_allclose(layer.path, P, atol=1e-12)
 
+    def test_the_path_follows_when_the_oldest_window_pose_moves(self):
+        P, points, turn = [rover(1.25*k, 0, 0) for k in range(5)], np.array([[0, 0, 5.]]), rover(2, 3, 40)
+        layer = LoopLayer(MODEL, None, FOCAL, SIZE)
+        for k in range(4):
+            layer.add(P[k:k+1], points, search=False)
+        layer.loops, layer.path = [(3, 0, np.eye(4))], [turn @ p for p in P[:4]]
+        change = np.eye(4)
+        change[:3, 3] = .1, .02, -.03
+        window = [P[3] @ change, P[4] @ change]
+        layer.add(window, points, search=False)
+        np.testing.assert_allclose(layer.path, [turn @ p for p in P[:3]+window], atol=1e-12)
+
     def test_degrees(self):
         for a in (.001, 2., 90., 179.):
             self.assertAlmostEqual(degrees(rover(0, 0, a)[:3, :3] @ rover(0, 0, 0)[:3, :3].T), a, places=6)

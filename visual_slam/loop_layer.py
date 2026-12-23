@@ -55,12 +55,16 @@ class LoopLayer:
         first = len(self.input)+1-len(window)
         if first < 0 or not len(window):
             raise ValueError('The window must end with one new keyframe')
-        self.input[first:] = [np.array(P, float) for P in window]
+        window = [np.array(P, float) for P in window]
+        if self.loops and first < len(self.input) and not np.array_equal(self.input[first], window[0]):
+            # Normally the oldest pose of the window is held. After a fallback an ordinary frame is held instead, so this one can move.
+            self.path[first] = self.path[first] @ np.linalg.inv(self.input[first]) @ window[0]
+        self.input[first:] = window
         self.points.append(self._few(points))
         if not self.loops:
             self.path = list(self.input)
         else:
-            self.path[first+1:] = []  # the oldest pose of the window is held
+            self.path[first+1:] = []
             while len(self.path) < len(self.input):
                 k = len(self.path)
                 self.path.append(self.path[-1] @ np.linalg.inv(self.input[k-1]) @ self.input[k])
