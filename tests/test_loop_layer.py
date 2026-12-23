@@ -155,6 +155,27 @@ class LoopLayerTests(unittest.TestCase):
             layer.add(true[k:k+1], ground_points(true[k], np.random.default_rng(k)))
         np.testing.assert_array_equal(np.array(layer.path), true)
 
+    def test_the_limit_leaves_no_room_for_a_wrong_tile(self):
+        layer = LoopLayer(MODEL, None, FOCAL, SIZE)
+        D = np.array([.4, 1.5, 2.5, 2.8, 4., 4.2])
+        np.testing.assert_allclose(layer.limits(D), [.4, 1.5, 1.5, 1.32, .12, -.08])
+        for tile in (0, 4.12):  # a rover about 2.8 m unsure, where the old rule tried nothing
+            true, model = square(), DriftModel(MODEL.steady, MODEL.walk, MODEL.length, MODEL.position)
+            k = 2.8/model.worst(true)[0]
+            model = DriftModel(tuple(k*x for x in model.steady), tuple(k*k*x for x in model.walk), k*model.length, k*k*model.position)
+            given, rng = true.copy(), np.random.default_rng(3)
+            given[:, 0, 3] += np.linspace(0, .5, len(true))
+
+            def measure(old, new, *_):
+                at = true[new].copy()
+                at[0, 3] += tile
+                return np.linalg.inv(true[old]) @ at, 200, True
+            layer = LoopLayer(model, measure, FOCAL, SIZE)
+            for i in range(len(true)):
+                layer.add(given[i:i+1], ground_points(true[i], rng), search=i > len(true)-6)
+            self.assertGreater(min(n['worst'] for n in layer.log), 2.5)
+            self.assertEqual(bool(layer.loops), tile == 0)
+
     def test_opposite_directions_on_one_spot_are_not_tried(self):
         rng = np.random.default_rng(6)
         out = [rover(1.2*k, 0, 0) for k in range(30)]

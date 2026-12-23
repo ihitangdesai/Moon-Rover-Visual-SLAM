@@ -194,7 +194,7 @@ def run(out, seq, seed):
     size = photo(d, 0)[0].shape
     drift = DriftModel(**json.loads((out/'drift.json').read_text())[seq]['model'])
     matcher = Matcher(where, seed, shape=size, most=120, cameras=(d.left_camera, d.right_camera))
-    layer = LoopLayer(drift, matcher, float(d.P[0][0, 0]), size[::-1], Rules(cap=np.inf, most=np.inf, driven=100.))
+    layer = LoopLayer(drift, matcher, float(d.P[0][0, 0]), size[::-1], Rules(cap=np.inf, tile=np.inf, driven=100.))
     for i, w in enumerate(steps):
         with np.load(where(i)) as z:
             layer.add(w, z[f'p{seed}']/1000)

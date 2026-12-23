@@ -53,6 +53,13 @@ class LoopDriveTests(unittest.TestCase):
         self.assertFalse(judge(rows(false=2.), drives)['marks']['no_false_loop_to_2_m'])
         self.assertTrue(judge(rows(false=3.), drives)['marks']['no_false_loop_to_2_m'])
         self.assertFalse(judge(rows(gain=.6), drives)['marks']['half_the_end_error'])
+        some = rows()
+        for v in some.values():
+            v[2]['with'] = v[2]['without']  # no gain at 1 m
+        self.assertFalse(judge(some, drives)['marks']['half_the_end_error'])
+        self.assertTrue(judge(some, drives, (.5,))['marks']['half_the_end_error'])
+        some[0, 42][0]['loops'][0]['drift'] = .6
+        self.assertFalse(judge(some, drives)['marks']['drift_below_D'])
 
 
 if __name__ == '__main__':

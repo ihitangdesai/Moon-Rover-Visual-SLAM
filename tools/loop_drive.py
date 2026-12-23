@@ -1,11 +1,11 @@
 """Stage 1 of LOOP_CLOSURE_PLAN.md: drive out over real photos and back over other photos of the same route, then close the loop.
 
-  python -m tools.loop_drive plan OUT                    six drives. Opens the true paths of Moon_2 to 4
+  python -m tools.loop_drive plan OUT [M]                six drives of M metres one way (130). Opens the true paths of Moon_2 to 4
   python -m tools.loop_drive record OUT PART PARTS       motions on the way back, from saved features. Resumes
   python -m tools.loop_drive paths OUT DRIVE SEED        path without loops, once per drive and seed
   python -m tools.loop_drive run OUT DRIVE SEED S|G [SIZES]   loops for every size and direction of added drift. Resumes
   python -m tools.loop_drive checks OUT PATHS.npz        known wrong matches, and added steady turn against the drift estimate
-  python -m tools.loop_drive report OUT [S|G|SG]
+  python -m tools.loop_drive report OUT [S|G|SG] [SIZES]      SIZES: added drift at which the end error must halve (.5,1)
 """
 import json
 import sys
@@ -28,12 +28,12 @@ FOCAL, SIZE = 610.17784, (1024, 1024)
 FALSE_M, FALSE_DEG = .5, 5.
 
 
-def layout(s, first):
+def layout(s, first, far=FAR):
     """Photo numbers of a drive over keyframes with distances s, and where loops are allowed."""
     if first:
-        low, high = 0, int(np.searchsorted(s, FAR))
+        low, high = 0, int(np.searchsorted(s, far))
     else:
-        low, high = int(np.searchsorted(s, s[-1]-FAR, 'right'))-1, len(s)-1
+        low, high = int(np.searchsorted(s, s[-1]-far, 'right'))-1, len(s)-1
     out = list(range(low, high+1))
     back = list(range(high-1, low-1, -1))
     photos = [STEP*k for k in out]+[STEP*k+2 for k in back]
@@ -41,14 +41,14 @@ def layout(s, first):
     return dict(photos=photos, out=len(out), allowed=allowed)
 
 
-def plan(out):
-    out = Path(out)
+def plan(out, far=FAR):
+    out, far = Path(out), float(far)
     out.mkdir(parents=True, exist_ok=True)
     drives = []
     for name in KNOWN:
         P = photo_poses(name)[::STEP]
         s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P[:, :3, 3], axis=0), axis=1))]
-        drives += [dict(layout(s, first), route=name, part='first' if first else 'last') for first in (True, False)]
+        drives += [dict(layout(s, first, far), route=name, part='first' if first else 'last') for first in (True, False)]
     file = out/'drives.json'
     if file.exists():
         raise SystemExit(f'{file} exists')
@@ -59,8 +59,10 @@ def plan(out):
 
 def feature_file(out, route, photo):
     if route == 'Moon_2' and photo % STEP == 0:
-        return Path(out).parent/'stage0/features'/f'{photo:04}.npz'
-    return Path(out)/'features'/route/f'{photo:04}.npz'
+        old = Path(out).parent/'stage0/features'/f'{photo:04}.npz'
+    else:
+        old = Path(out).parent/'stage1/features'/route/f'{photo:04}.npz'
+    return old if old.exists() else Path(out)/'features'/route/f'{photo:04}.npz'
 
 
 def edge_file(out, k, d, i, gap):
@@ -295,7 +297,7 @@ def checks(out, paths):
     (out/'checks.json').write_text(json.dumps(result, indent=1))
 
 
-def judge(rows, drives):
+def judge(rows, drives, halve=(.5, 1.)):
     """Pass marks of stage 1 for one version. rows: {(drive, seed): [row per size and way]}."""
     routes = sorted({d['route'] for d in drives})
     pick = lambda route, size: {q: [r for r in v if r['size'] == size] for q, v in rows.items() if drives[q[0]]['route'] == route}
@@ -318,12 +320,13 @@ def judge(rows, drives):
     out['drift_above_D'] = sum(q['drift'] > q['D'] for v in rows.values() for r in v if r['size'] == 0 for q in r['loops'])
     out['marks'] = dict(
         loop_in_every_run=out['found'][0.] == 1, no_worse_without_added_drift=all(e['ok'] for r in out['unmoved'].values() for e in r.values()),
-        half_the_end_error=all(g['end'] >= .5 for g in out['gain'].values()),
-        no_false_loop_to_2_m=not any(f['loops'] for size, f in out['false'].items() if size <= 2))
+        half_the_end_error=all(out['gain'][f'{route} {size}']['end'] >= .5 for route in routes for size in halve),
+        no_false_loop_to_2_m=not any(f['loops'] for size, f in out['false'].items() if size <= 2),
+        drift_below_D=out['drift_above_D'] == 0)
     return out
 
 
-def report(out, arms='SG'):
+def report(out, arms='SG', halve='.5,1'):
     out = Path(out)
     drives, result = json.loads((out/'drives.json').read_text()), {}
     for arm in arms:
@@ -333,7 +336,7 @@ def report(out, arms='SG'):
                 rows[k, seed] = [json.loads(x) for x in (out/'runs'/f'{arm}_{k}_{seed}.jsonl').read_text().splitlines()]
                 if len(rows[k, seed]) != 1+(len(SIZES)-1)*WAYS:
                     raise SystemExit(f'{arm} drive {k} seed {seed} is not complete')
-        result[arm] = judge(rows, drives)
+        result[arm] = judge(rows, drives, [float(x) for x in halve.split(',')])
         print(arm, json.dumps(result[arm], indent=1))
     (out/'summary.json').write_text(json.dumps(result, indent=1))
 

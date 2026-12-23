@@ -11,7 +11,7 @@ import numpy as np
 @dataclass(frozen=True)
 class Rules:
     cap: float = 1.5  # m, largest distance between a match and the predicted position
-    most: float = 2.5  # m, no loop is trusted when the drift estimate is larger
+    tile: float = 4.12  # m after which the simulated ground repeats. A match wrong by one tile would need more drift than estimated
     driven: float = 25.  # m between the two visits
     share: float = .2  # of the old keyframe's points that the new one should see
     tries: int = 5
@@ -68,15 +68,19 @@ class LoopLayer:
             self._search()
         return self.path[-1]
 
-    def shortlist(self, worst):
+    def limits(self, worst):
+        """How far a match may lie from the predicted position, for each old keyframe. Not above 0: not to be tried."""
+        return np.minimum(np.minimum(worst, self.rules.cap), self.rules.tile-worst)
+
+    def shortlist(self, limits):
         """Old keyframes that saw ground the new one sees, best first."""
         P, r, new = self.path, self.rules, len(self.path)-1
         p = np.array([T[:3, 3] for T in P])
         left = np.r_[np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1)[::-1])[::-1], 0]
         ahead = P[new][:2, 2]/np.linalg.norm(P[new][:2, 2])
         found = []
-        for old in np.flatnonzero((left >= r.driven) & (worst <= r.most) & (np.linalg.norm(p[:, :2]-p[new, :2], axis=1) < 45)):
-            share, move = 0., min(worst[old], r.cap)
+        for old in np.flatnonzero((left >= r.driven) & (limits > 0) & (np.linalg.norm(p[:, :2]-p[new, :2], axis=1) < 45)):
+            share, move = 0., limits[old]
             for step in ((0, 0), move*ahead, -move*ahead, move*np.array([-ahead[1], ahead[0]]), move*np.array([ahead[1], -ahead[0]])):
                 there = P[new].copy()
                 there[:2, 3] += step
@@ -88,8 +92,9 @@ class LoopLayer:
     def _search(self):
         r, new = self.rules, len(self.path)-1
         worst = self.drift.worst(self.path)
-        for old in self.shortlist(worst):
-            limit = min(worst[old], r.cap)
+        limits = self.limits(worst)
+        for old in self.shortlist(limits):
+            limit = limits[old]
             got = self.measure(old, new, self.path[old], self.path[new], limit)
             note = dict(new=new, old=old, worst=float(worst[old]), off=None, passed=False)
             self.log.append(note)
