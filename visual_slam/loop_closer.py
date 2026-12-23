@@ -2,6 +2,7 @@
 
 The acceptance rules and the correction are in loop_layer.py. See LOOP_CLOSURE_PLAN.md, stage 4.
 """
+import importlib.util
 import json
 from pathlib import Path
 
@@ -43,6 +44,8 @@ class LoopCloser:
     """drift: a DriftModel. start: pose of the first camera on a level rover, metres, world z vertical. folder: for the keyframes."""
 
     def __init__(self, vo, drift, start, folder, rules=Rules(), keep=120):
+        if importlib.util.find_spec('gtsam') is None:  # otherwise the run would only fail at its first loop
+            raise ImportError('Loop closure needs GTSAM: pip install gtsam')
         self.vo, self.drift, self.start, self.folder, self.rules, self.keep = vo, drift, np.array(start, float), Path(folder), rules, keep
         self.folder.mkdir(parents=True, exist_ok=True)
         self.ids, self.near, self.layer, self.shape = [], {}, None, None
@@ -81,7 +84,7 @@ class LoopCloser:
         return self.folder/f'{frame_id:06}.npz'
 
     def _begin(self, shape):
-        self.shape = tuple(int(x) for x in shape)
+        self.shape = tuple(int(x) for x in shape[:2])  # colour photos have a third size
         self.layer = LoopLayer(self.drift, self._measure, self.vo.core.camera[0], self.shape[::-1], self.rules)
 
     def _frame(self, k):

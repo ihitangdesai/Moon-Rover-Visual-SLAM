@@ -4,12 +4,14 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
 from tests import test_keyframe_vo as base
 from tests.test_loop_opposite import rover
 from tests.test_stream_vo import scene
+from tools.window_run import complete
 from visual_slam.drift import DriftModel
 from visual_slam.loop_layer import Rules
 
@@ -67,6 +69,29 @@ class LoopCloserTests(unittest.TestCase):
         self.assertIsNotNone(e.corrected)
         with self.assertRaises(ValueError):
             self.stream(every=2, window=3, reach=2).restore(state, [(i, i, *scene(SHIFTS[i])) for i in state['ids']])
+
+    def test_colour_photos_close_the_same_loops(self):
+        grey, colour = self.looped(), self.looped()
+        for i, x in enumerate(SHIFTS):
+            pair = scene(x)
+            grey.push(i, i, *pair)
+            colour.push(i, i, *(np.repeat(p[..., None], 3, 2) for p in pair))
+        self.assertEqual(colour.loops.layer.size, grey.loops.layer.size)
+        self.assertTrue(grey.loops.closed)
+        self.assertEqual(colour.loops.closed, grey.loops.closed)
+
+    def test_missing_gtsam_is_reported_at_the_start(self):
+        with mock.patch('visual_slam.loop_closer.importlib.util.find_spec', return_value=None), self.assertRaises(ImportError):
+            self.looped()
+
+    def test_a_run_without_its_loop_file_is_not_complete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            self.assertFalse(complete(out, [b'']*10, 10, True))
+            self.assertTrue(complete(out, [b'']*10, 10, False))
+            (out/'loops.npz').touch()
+            self.assertTrue(complete(out, [b'']*10, 10, True))
+            self.assertFalse(complete(out, [b'']*9, 10, True))
 
     def test_a_loss_stops_loops_and_keeps_the_path(self):
         vo = self.looped()

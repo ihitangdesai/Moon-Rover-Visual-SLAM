@@ -60,7 +60,7 @@ class LoopLayer:
         if not self.loops:
             self.path = list(self.input)
         else:
-            self.path[first+1 if first else 0:] = []
+            self.path[first+1:] = []  # the oldest pose of the window is held
             while len(self.path) < len(self.input):
                 k = len(self.path)
                 self.path.append(self.path[-1] @ np.linalg.inv(self.input[k-1]) @ self.input[k])

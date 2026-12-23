@@ -31,6 +31,11 @@ def save(file, state):
     new.replace(file)
 
 
+def complete(out, rows, last, loops):
+    """With loops, only the file written at the very end counts. The last photo is logged before it."""
+    return len(rows) >= last and (not loops or (out/'loops.npz').exists())
+
+
 def load(file):
     with np.load(file) as z:
         return dict(ids=z['ids'].tolist(), cameras=z['cameras'], segment=int(z['segment']), kept=int(z['kept']),
@@ -45,9 +50,10 @@ def main(out, name, last, live='', workers=8, seed=42, loops=''):
     check_settings(out, dict(name=name, detector='precise', seed=seed, window=WINDOW, **({'loops': True} if loops else {})), 'poses.jsonl')
     file, kept = out/'poses.jsonl', out/'state.npz'
     rows = file.read_bytes().split(b'\n')[:-1] if file.exists() else []
-    if len(rows) >= last:
+    if complete(out, rows, last, loops):
         print('already complete', name, last)
         return
+    (out/'loops.npz').unlink(missing_ok=True)  # of an earlier end, if this run goes further
     state = load(kept) if kept.exists() else None
     begin = state['ids'][-1] if state else 0
     if len(rows) < begin or [json.loads(x)['id'] for x in rows[:begin]] != list(range(1, begin+1)):
@@ -97,7 +103,9 @@ def main(out, name, last, live='', workers=8, seed=42, loops=''):
     if view:
         view.close()
     if loops:
-        np.savez(out/'loops.npz', ids=vo.loops.ids, path=vo.loops.path, given=np.array(vo.loops.layer.input), closed=np.array(vo.loops.closed, int).reshape(-1, 2))
+        new = out/'loops.tmp.npz'
+        np.savez(new, ids=vo.loops.ids, path=vo.loops.path, given=np.array(vo.loops.layer.input), closed=np.array(vo.loops.closed, int).reshape(-1, 2))
+        new.replace(out/'loops.npz')
     vo.close()
     print('done', name, last)
 

@@ -187,6 +187,15 @@ class LoopLayerTests(unittest.TestCase):
         self.assertTrue(gap)
         self.assertGreater(min(gap), 2)  # facing it from the other side, some metres away
 
+    def test_a_window_that_still_holds_the_start_after_a_loop(self):
+        P, points = [rover(1.25*k, 0, 0) for k in range(5)], np.array([[0, 0, 5.]])
+        layer = LoopLayer(MODEL, None, FOCAL, SIZE)
+        for k in range(4):
+            layer.add(P[k:k+1], points, search=False)
+        layer.loops = [(3, 0, np.eye(4))]
+        layer.add(P, points, search=False)
+        np.testing.assert_allclose(layer.path, P, atol=1e-12)
+
     def test_degrees(self):
         for a in (.001, 2., 90., 179.):
             self.assertAlmostEqual(degrees(rover(0, 0, a)[:3, :3] @ rover(0, 0, 0)[:3, :3].T), a, places=6)

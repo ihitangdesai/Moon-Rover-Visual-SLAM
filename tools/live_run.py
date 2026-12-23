@@ -8,6 +8,7 @@
 
 Saves nothing but the live recording. Never opens a true path. KITTI 10 is held out and refused.
 """
+import signal
 import sys
 from functools import partial
 from tempfile import TemporaryDirectory
@@ -15,7 +16,7 @@ from tempfile import TemporaryDirectory
 import cv2 as cv
 
 from tools.kitti_dataset import KittiDataset
-from tools.live_view import KITTI, LUSNAR, LiveView
+from tools.live_view import KITTI, LIVE, LUSNAR, LiveView
 from tools.lunar_run import LEFT, RIGHT
 from tools.stream_replay import quiet
 from tools.viewdata import watch
@@ -33,7 +34,10 @@ def main(name, first, last, method=None):
             raise SystemExit('Loops use the drift numbers of the Moon routes')
         from tools.lunar_score import published_mount
         from visual_slam.drift import LUNAR
-        keep = TemporaryDirectory()
+        # About 8 MB per keyframe, too much for /tmp, which is in memory. Removed at the end, also when the run is stopped.
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+        LIVE.mkdir(parents=True, exist_ok=True)
+        keep = TemporaryDirectory(prefix='keyframes_', dir=LIVE)
         Pipeline = partial(KeyframeStereoVO, window=5, loops=dict(drift=LUNAR, start=published_mount(), folder=keep.name))
     if name.startswith('KITTI_'):
         if name[6:] == '10':
