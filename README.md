@@ -7,7 +7,7 @@
 SLAM means *simultaneous localization and mapping*: building a map while finding your own place in it. I started this
 project as a research intern at ISRO, India's space agency, and am developing it into a complete system.
 
-![Estimated and true path on simulated lunar terrain, from above and from the side](docs/images/moon1_path.svg)
+![Moon_7, 290 m of simulated Moon: the estimated path lies on the true path, and the error at the end falls from 43 to 4 cm](docs/images/moon7_path.svg)
 
 ## Result so far
 
@@ -35,7 +35,7 @@ new method uses their real shape and holds on to landmarks far away.
   15.8 cm with both on (one seed). All Moon images are simulated.
 
 The true path is used only for scoring, never by the estimator, and the estimate is not stretched or fitted to it.
-The chart above shows one earlier run, before the new method.
+The chart shows Moon_7: one run from above, and the error of all five runs.
 
 ## How it works
 
