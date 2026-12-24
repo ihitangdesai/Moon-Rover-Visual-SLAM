@@ -23,6 +23,30 @@ def triangulate(obs, f, c, b):
     return np.c_[(obs[:, 0]-c[0])*z/f, (obs[:, 1]+obs[:, 3]-2*c[1])/2*z/f, z]
 
 
+def information(X, T, f, c, b, size):
+    """How firmly one matched point holds the motion, on average over these, if each of its pixels is off by 1 px.
+
+    X: points in the source camera, m. T: target camera to source camera. size: width and height of a photo. Points that the
+    target camera does not see are left out, below six of them nothing holds. 6 x 6, for small moves (turn, step) of the target
+    camera in its own axes, with the points free to follow.
+    """
+    W = np.linalg.inv(T)
+    Y = X @ W[:3, :3].T+W[:3, 3]
+    good = (X[:, 2] > .1) & (Y[:, 2] > .1)
+    X, Y = X[good], Y[good]
+    (_, Ja), (at, Jd) = _project(X, f, c, b), _project(Y, f, c, b)
+    good = ((at[:, :2] > 0) & (at[:, :2] < size)).all(1)
+    if good.sum() < 6:
+        return np.zeros((6, 6))
+    Ja, Jd, Y = Ja[good], Jd[good], Y[good]
+    skew = np.zeros((len(Y), 3, 3))
+    skew[:, 0, 1], skew[:, 0, 2], skew[:, 1, 2] = -Y[:, 2], Y[:, 1], -Y[:, 0]
+    skew -= skew.transpose(0, 2, 1)
+    Jp, Jx = np.concatenate([Jd @ skew, -Jd], 2), Jd @ W[:3, :3]
+    Hxx, Hpx = (np.einsum('nki,nkj->nij', a, b) for a, b in ((np.concatenate([Ja, Jx], 1),)*2, (Jp, Jx)))
+    return (np.einsum('nki,nkj->nij', Jp, Jp)-Hpx @ np.linalg.inv(Hxx) @ Hpx.transpose(0, 2, 1)).mean(0)
+
+
 def refine(source, target, T, f, c, b, scale=1., steps=20, sigma=None):
     """Refine increment T (target camera to source camera, metres).
 

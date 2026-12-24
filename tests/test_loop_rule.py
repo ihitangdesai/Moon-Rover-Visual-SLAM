@@ -5,7 +5,9 @@ import numpy as np
 
 from tests.test_loop_layer import FOCAL, MODEL, SIZE, ground_points
 from tests.test_loop_opposite import rover
-from visual_slam.loop_rule import OneRule, OneRuleLayer
+from visual_slam.loop_rule import DOUBT, OneRule, OneRuleLayer
+from visual_slam.stereo_motion import information
+from visual_slam.whole_drive import moved as moved_by
 
 
 def there_and_again(length=70, step=1., aside=.3):
@@ -164,6 +166,30 @@ class OneRuleTests(unittest.TestCase):
                 layer.loops = [x for x in layer.loops if x[0] != new]+[(new, 30, matcher(30, new)[0])]
             ends[name] = np.linalg.norm(layer._solve()[-1][:3, 3]-true[-1][:3, 3])
         self.assertLess(ends['new'], .5*ends['all count'])
+
+    def test_a_loop_is_as_firm_as_its_points_and_the_tests_of_the_matcher_say(self):
+        """The matcher errs by chance, as if each matched point were off by 1.5 px. The layer has to find that out."""
+        true, rng, camera = there_and_again(), np.random.default_rng(4), (FOCAL, (SIZE[0]/2, SIZE[1]/2), .31)
+        holds = lambda old, new: (100 if new % 2 else 900)*information(layer.points[old], np.linalg.inv(true[old]) @ true[new], *camera, SIZE)/1.5**2
+
+        def matcher(old, new, *_):
+            if not holds(old, new).any():
+                return None  # no ground in common
+            by = np.linalg.solve(np.linalg.cholesky(holds(old, new)).T, rng.normal(size=6))
+            return moved_by((np.linalg.inv(true[old]) @ true[new])[None], by)[0], 100 if new % 2 else 900, True
+        layer = OneRuleLayer(MODEL, matcher, FOCAL, SIZE)
+        for k in range(len(true)):
+            layer.add(true[k:k+1], ground_points(true[k], rng))
+        loops, held = layer.counted(), layer.firmness(camera)
+        self.assertGreater(len(loops), 9)
+        self.assertEqual(len(loops), len(held))
+        for (new, old, _), A in zip(loops, held):
+            self.assertAlmostEqual(np.trace(A)/np.trace(holds(old, new)), 1, delta=.35)
+        layer.right = layer.right[:9]  # too few tests to tell
+        for (new, old, _), A in zip(loops, layer.firmness(camera)):
+            self.assertAlmostEqual(np.trace(A)/np.trace(holds(old, new)), 1.5**2/DOUBT**2, delta=.01)
+        layer.points = [p[:0] for p in layer.points]
+        self.assertEqual(set(layer.firmness(camera)), {None})
 
     def test_an_error_in_direction_does_not_hide_agreement(self):
         """Path turned by 1.5 degrees before the return. The old places asked for lie far apart, so each asks for another step."""

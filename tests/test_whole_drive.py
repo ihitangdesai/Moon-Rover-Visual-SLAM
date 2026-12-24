@@ -221,6 +221,59 @@ time.sleep(60)"""
                 self.assertEqual(([x[:2] for x in both.dropped], len(both.loops)), ([(60, 20)], 3))
                 np.testing.assert_allclose(both.path, looped.path, atol=.01)
 
+    def test_a_loop_counts_as_much_as_it_says(self):
+        """A bent lens turns the path a little all the time, and the patches are sure of it. An exact loop has to win over them, an inexact one must not."""
+        true, bent = drive(80, turn=360/80), np.zeros(Bend().size)
+        bent[0] = 1.
+        loop = 79, 2, np.linalg.inv(true[2]) @ true[79]
+        shifted = loop[2].copy()
+        shifted[0, 3] += .1
+        sure = lambda metres, turn: np.diag(np.r_[np.full(3, np.radians(turn)**-2), np.full(3, metres**-2.)])
+        with WholeDrive(patches(true, noise=.05, bent=bent), true, CAMERA) as whole:
+            alone, usual, exact, vague = (whole.solve(x).path for x in ((), [loop], [(*loop, sure(.001, .01))], [(*loop[:2], shifted, sure(1., 10.))]))
+            np.testing.assert_array_equal(whole.solve([(*loop, None)]).path, usual)
+        miss = lambda P: np.linalg.norm((np.linalg.inv(loop[2]) @ np.linalg.inv(P[2]) @ P[79])[:3, 3])
+        self.assertLess(miss(exact), .1*miss(alone))
+        self.assertLess(miss(exact), .3*miss(usual))
+        self.assertLess(np.linalg.norm(vague[79, :3, 3]-alone[79, :3, 3]), .005)
+
+    def test_a_loop_to_a_wrong_place_is_dropped_however_exact_it_says_it_is(self):
+        true, sure = drive(80, turn=360/80), np.diag(np.r_[np.full(3, np.radians(.01)**-2), np.full(3, .001**-2.)])
+        right = [(new, old, np.linalg.inv(true[old]) @ true[new], sure) for new, old in ((77, 0), (79, 2))]
+        wrong = [(new, old, np.linalg.inv(true[old]) @ true[new], sure) for new, old in ((58, 18), (60, 20), (62, 22))]
+        for x in wrong:
+            x[2][0, 3] += 1.
+        with WholeDrive(patches(true, noise=.1), shaken(true, .02, .003), CAMERA) as whole:
+            looped, both, alone = whole.solve(right), whole.solve(right+wrong[1:2]), whole.solve(wrong)
+            self.assertEqual(([x[:2] for x in both.dropped], len(both.loops)), ([(60, 20)], 2))
+            np.testing.assert_allclose(both.path, looped.path, atol=.002)
+            self.assertEqual((len(alone.dropped), alone.loops), (3, []))  # three that agree, and none to the right place
+            np.testing.assert_allclose(alone.path, whole.solve().path, atol=.002)
+
+    def test_wrong_loops_that_agree_do_not_hide_each_other(self):
+        """Together they bend the path so far that two of them are hardly missed. Once the other two are gone, these are."""
+        true, said = drive(80, turn=360/80), []
+        wrong = [(new, 0, np.linalg.inv(true[0]) @ true[new]) for new in (40, 55, 70, 79)]
+        for x in wrong:
+            x[2][0, 3] += 1.
+        with WholeDrive(patches(true, noise=.2, each=30), shaken(true, .02, .003), CAMERA, say=said.append) as whole:
+            got, free = whole.solve(wrong), whole.solve()
+        self.assertEqual((len(got.dropped), got.loops), (4, []))
+        self.assertEqual(sum('dropped' in x for x in said), 2)
+        np.testing.assert_allclose(got.path, free.path, atol=.005)
+
+    def test_right_loops_that_go_with_the_wrong_ones_come_back(self):
+        """Two wrong ones beside three right ones pull so hard that all five are missed. Without them the path fits the right ones."""
+        true, sure, said = drive(80, turn=360/80), np.diag(np.r_[np.full(3, np.radians(.01)**-2), np.full(3, .001**-2.)]), []
+        right, wrong = ([(new, old, np.linalg.inv(true[old]) @ true[new], sure) for new, old in x] for x in (((58, 18), (60, 20), (62, 22)), ((59, 19), (61, 21))))
+        for x in wrong:
+            x[2][:3, 3] += 5*x[2][:3, 2]
+        with WholeDrive(patches(true, noise=.1), shaken(true, .02, .003), CAMERA, say=said.append) as whole:
+            only, both = whole.solve(right), whole.solve(right+wrong)
+        self.assertEqual([x for x in said if 'loops' in x], ['5 of 5 loops missed by more than 0.3 m, dropped', '3 of 5 dropped loops fit this path, back again'])
+        self.assertEqual(([x[:2] for x in both.loops], [x[:2] for x in both.dropped]), ([x[:2] for x in right], [x[:2] for x in wrong]))
+        np.testing.assert_allclose(both.path, only.path, atol=.002)
+
     def test_where_no_patch_connects_two_photos_the_path_holds_together(self):
         true = drive(40)
         data, driven = patches(true, noise=.1, blind=(20,)), shaken(true, .02, .003)

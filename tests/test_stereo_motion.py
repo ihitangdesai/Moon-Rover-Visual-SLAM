@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from visual_slam.stereo_motion import _project, refine, triangulate
+from visual_slam.stereo_motion import _project, information, refine, triangulate
 
 F, C, B = 610.17784, (512., 512.), .31
 
@@ -41,6 +41,25 @@ class StereoMotionTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertLess(np.degrees(Rotation.from_matrix(found[:3, :3].T @ T[:3, :3]).magnitude()), .02)
         self.assertLess(np.linalg.norm(found[:3, 3]-T[:3, 3]), .003)
+
+    def test_information_is_what_a_small_move_costs(self):
+        """The second camera moves a little, and every point follows as well as it can."""
+        rng = np.random.default_rng(5)
+        a, b, T = scene(rng, 400)
+        inside, X = ((b[:, :2] > 0) & (b[:, :2] < 1024)).all(1), triangulate(a, F, C, B)
+        A = information(X, T, F, C, B, (1024, 1024))
+        for move in rng.normal(0, 1, (4, 6))*([1e-5]*3+[1e-4]*3):
+            D = np.eye(4)
+            D[:3, :3], D[:3, 3] = Rotation.from_rotvec(move[:3]).as_matrix(), move[3:]
+            W, Y = np.linalg.inv(T @ D), X.copy()
+            for last in (False, False, True):
+                (p, Jp), (q, Jq) = _project(Y, F, C, B), _project(Y @ W[:3, :3].T+W[:3, 3], F, C, B)
+                r, J = np.concatenate([a-p, b-q], 1), np.concatenate([Jp, Jq @ W[:3, :3]], 1)
+                if not last:
+                    Y += np.linalg.solve(np.einsum('nki,nkj->nij', J, J), np.einsum('nki,nk->ni', J, r)[..., None])[..., 0]
+            self.assertAlmostEqual((r[inside]**2).sum(1).mean()/(move @ A @ move), 1, delta=.02)
+        away = T @ np.diag([-1., 1, -1, 1])
+        self.assertFalse(information(X, away, F, C, B, (1024, 1024)).any())  # looks the other way and sees nothing
 
     def test_better_than_trusting_the_points(self):
         import cv2 as cv

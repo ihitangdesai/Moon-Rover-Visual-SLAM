@@ -10,6 +10,11 @@ import numpy as np
 
 from visual_slam.drive_record import FARTHER
 from visual_slam.loop_layer import LoopLayer, Rules
+from visual_slam.stereo_motion import information
+from visual_slam.whole_drive import difference
+
+MIDDLE = 5.348  # median of chi squared with six freedoms, as many as a motion has
+KNOWN, DOUBT = 10, 3.  # tests of the matcher that tell how far off a matched point is. With fewer it is taken to be 3 px
 
 
 @dataclass(frozen=True)
@@ -40,6 +45,7 @@ class OneRuleLayer(LoopLayer):
         super().__init__(drift, measure, focal, size, rules, log)
         self.repeat = np.inf  # m after which the ground looks the same again, as far as known
         self.mistakes = []  # recent wrong answers in the test: (new, old, motion new camera to old camera)
+        self.right = []  # all right answers in the test, with their number of points
 
     def driven(self):
         """Metres driven up to each keyframe."""
@@ -63,6 +69,23 @@ class OneRuleLayer(LoopLayer):
         r = self.rules
         new, far = np.array([x[0] for x in self.loops]), np.array([np.linalg.norm(x[2][:3, 3]) for x in self.loops])
         return [x for x, n, d in zip(self.loops, new, far) if d <= max(r.near, r.further*far[np.abs(new-n) <= r.recent].min())]
+
+    def firmness(self, camera):
+        """How firmly each counted loop holds, for WholeDrive: as its own points allow, in 1/rad^2 and 1/m^2. None if they say nothing.
+
+        The matched points are not kept, so the ground of the old keyframe that the new one sees stands for them. How many
+        pixels such a point is off, the tests of the matcher tell, because there the path itself knows the answer.
+        """
+        f, centre, wide = camera
+        holds = lambda new, old, M, points: points*information(self.points[old], M, f, centre, wide, self.size)
+        off = []
+        for new, old, M, points in self.right:
+            move = difference((np.linalg.inv(self.input[old]) @ self.input[new])[None], M[None])
+            off.append(move @ holds(new, old, M, points) @ move/MIDDLE)
+        square = np.median(off) if len(off) >= KNOWN else DOUBT**2
+        points = {(n['new'], n['old']): n['points'] for n in self.log if n['passed']}
+        found = [holds(*x[:3], points[x[:2]])/square for x in self.counted()]
+        return [A if A.any() else None for A in found]
 
     def _pick(self, found, limits):
         """Places apart from each other. The five best are mostly neighbours, all wrong if the first one is."""
@@ -100,6 +123,7 @@ class OneRuleLayer(LoopLayer):
         one = new, old, got[0]
         apart = np.linalg.norm(self.input[new][:3, 3]-self.input[old][:3, 3])
         if np.linalg.norm(self._corrections([one])[0][0]) <= max(r.wrong, r.wrong_share*apart):
+            self.right.append((*one, got[1]))
             return
         self.mistakes = [m for m in self.mistakes if new-m[0] < r.recent]+[one]
         asks = self._corrections(self.mistakes)

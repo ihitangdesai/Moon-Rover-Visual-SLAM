@@ -156,10 +156,12 @@ def run(out, drives, name, seed, rule):
            load(drives, name, seed, 'ground') if rule == 'one' else ())
     file.parent.mkdir(parents=True, exist_ok=True)
     points, counted = {(n['new'], n['old']): n['points'] for n in layer.log if n['passed']}, {x[:2] for x in layer.counted()}
+    firmly = dict(zip([x[:2] for x in layer.counted()], layer.firmness(r.camera))) if rule == 'one' else {}
+    firmly = {k: A for k, A in firmly.items() if A is not None}
     new = file.with_suffix('.tmp.npz')
     np.savez(new, before=layer.input, after=layer.path, pairs=np.array([x[:2] for x in layer.loops], int).reshape(-1, 2),
              motions=np.array([x[2] for x in layer.loops]).reshape(-1, 4, 4), count=np.array([points[x[:2]] for x in layer.loops], int),
-             counts=np.array([x[:2] in counted for x in layer.loops], bool),
+             counts=np.array([x[:2] in counted for x in layer.loops], bool), firm=np.array([firmly.get(x[:2], np.zeros((6, 6))) for x in layer.loops]).reshape(-1, 6, 6),
              log=json.dumps(layer.log), repeat=getattr(layer, 'repeat', np.nan))
     new.replace(file)
     print('done', rule, name, seed, 'tried', len(layer.log), 'loops', len(layer.loops), 'measured', measure.new, f'{time.time()-start:.0f} s')

@@ -84,14 +84,15 @@ class DriveCloser:
         self.close()
         weights = self.weights.sized(unit(self.record.ground))
         with WholeDrive(self.record.arrays(), self.record.path, self.vo.core.camera, weights, self.workers, self.temporary) as whole:
-            self.solved, *_ = whole.checked([x[:3] for x in self.loops.layer.counted()])
+            layer = self.loops.layer
+            self.solved, *_ = whole.checked([(*x[:3], held) for x, held in zip(layer.counted(), layer.firmness(self.vo.core.camera))])
         keys = {i: self.start @ P for i, P in zip(self.loops.ids, self.solved.path)}
         return dict(sorted({**{i: self.start @ self.solved.path[k] @ M for i, k, M in self.between}, **keys}.items()))
 
     def state(self):
         """What restore needs, besides the folder."""
         layer = self.loops.layer
-        own = dict(record=self.record, points=self.points, between=self.between, repeat=layer.repeat, mistakes=layer.mistakes, active=self.active)
+        own = dict(record=self.record, points=self.points, between=self.between, repeat=layer.repeat, mistakes=layer.mistakes, right=layer.right, active=self.active)
         return dict(self.loops.state(), own=np.frombuffer(pickle.dumps(own, protocol=5), np.uint8))
 
     def restore(self, state):
@@ -99,4 +100,5 @@ class DriveCloser:
         own = pickle.loads(state['own'].tobytes())
         self.loops.restore({k: v for k, v in state.items() if k != 'own'})
         self.record, self.points, self.between, self.active = (own[k] for k in ('record', 'points', 'between', 'active'))
-        self.loops.layer.repeat, self.loops.layer.mistakes = own['repeat'], own['mistakes']
+        for name in ('repeat', 'mistakes', 'right'):
+            setattr(self.loops.layer, name, own[name])

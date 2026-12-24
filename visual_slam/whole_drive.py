@@ -43,11 +43,11 @@ Result = namedtuple('Result', 'path bent leash cost photos before notes loops dr
 class Weights:
     patch: float = .2  # px, errors of a patch far above it count little. One judgement per patch, over all photos that saw it
     chain: tuple = .05, .3  # m, degrees: how far a step may leave the driven one. Holds the path together where few patches do
-    loop: tuple = .05, .3  # m, degrees
+    loop: tuple = .05, .3  # m, degrees: how exact a loop is that does not say it itself
     clear: float = .01  # the camera's numbers are used only if the photo error falls by this part
     enough: float = .02  # m, finished when no pose moves further
     rounds: int = 12
-    miss: float = .3  # m, loops missed by more are dropped, once
+    miss: float = .3  # m, loops missed by more are dropped, until all fit. See WholeDrive.solve
 
     def sized(self, unit):
         """The same weights for a drive on which a metre means this much. See drive_record.unit."""
@@ -249,10 +249,10 @@ def earned(S, t, held, c2, rounds=300):
     return held
 
 
-def firm(old, new, motion, sizes, scale, K):
-    """Link with a known motion from camera new to camera old, off by about sizes (m, degrees)."""
+def firm(old, new, motion, sizes, scale, K, firmness=None):
+    """Link with a known motion from camera new to camera old, off by about sizes (m, degrees), or as firm as given (6 x 6, 1/rad^2 and 1/m^2)."""
     A = np.zeros((6+K, 6+K))
-    A[:6, :6] = scale**2*np.diag(np.r_[np.full(3, np.radians(sizes[1])**-2), np.full(3, sizes[0]**-2.)])
+    A[:6, :6] = scale**2*(np.diag(np.r_[np.full(3, np.radians(sizes[1])**-2), np.full(3, sizes[0]**-2.)]) if firmness is None else firmness)
     return Link(int(old), np.array([int(new)]), np.asarray(motion, float)[None], A, np.zeros(6+K), 0., np.zeros(K))
 
 
@@ -421,28 +421,50 @@ class WholeDrive:
         return more if more.photos < (1-self.weights.clear)*plain.photos else plain, plain, more
 
     def solve(self, loops=(), start=None, bend=None):
-        """loops: (new keyframe, old keyframe, motion new camera to old camera). bend: a Bend, to find the camera's errors as well.
+        """loops: (new keyframe, old keyframe, motion new camera to old camera), and how firmly each holds, if known (see firm).
+        bend: a Bend, to find the camera's errors as well.
 
-        Every patch is measured again at the new poses until no pose moves by more than weights.enough.
+        Every patch is measured again at the new poses until no pose moves by more than weights.enough. At first all loops hold alike, and
+        loosely. So a wrong one is missed and dropped, until all fit: wrong ones that agree hide each other. Only then each one holds as
+        firmly as it says. Before, a wrong one would pull the path along and nobody would notice. Dropped ones that fit this path come back:
+        a wrong one beside them, or loops that all pull alike, had bent it away from them.
         """
-        loops, dropped, before, notes = list(loops), [], None, []
-        P, bent = np.array(self.driven if start is None else start, float), np.zeros(bend.size if bend else 0)
+        loops, P, bent = list(loops), np.array(self.driven if start is None else start, float), np.zeros(bend.size if bend else 0)
         held = np.full(len(bent), (self.weights.patch/LEASH)**2)
+        firmly = any(A is not None for x in loops for A in x[3:])
+        dropped, before, notes = [], None, []
         while True:
-            P, bent, held, cost, photos, first, more = self._solve(loops, P, bend, bent, held)
+            P, bent, held, cost, photos, first, more = self._solve([x[:3] for x in loops], P, bend, bent, held)
             before, notes = first if before is None else before, notes+more
-            off = [np.linalg.norm((np.linalg.inv(M) @ np.linalg.inv(P[old]) @ P[new])[:3, 3]) for new, old, M in loops]
-            bad = [x for x, far in zip(loops, off) if far > self.weights.miss]
-            if dropped or not bad:
-                return Result(P, bent, self.weights.patch/np.sqrt(held), cost, photos, before, notes, loops, dropped)
-            dropped = bad
-            loops = [x for x, far in zip(loops, off) if far <= self.weights.miss]
-            self.say(f'{len(bad)} of {len(off)} loops missed by more than {self.weights.miss} m, dropped')
+            fit, bad = self._sorted(loops, P)
+            if not bad:
+                break
+            self.say(f'{len(bad)} of {len(loops)} loops missed by more than {self.weights.miss} m, dropped')
+            loops, dropped = fit, dropped+bad
+        if firmly:
+            P, bent, held, cost, photos, _, more = self._solve(loops, P, bend, bent, held)
+            notes += more
+            back, still = self._sorted(dropped, P)
+            if back:
+                self.say(f'{len(back)} of {len(dropped)} dropped loops fit this path, back again')
+                loops, dropped = loops+back, still
+                P, bent, held, cost, photos, _, more = self._solve(loops, P, bend, bent, held)
+                notes += more
+        return Result(P, bent, self.weights.patch/np.sqrt(held), cost, photos, before, notes, loops, dropped)
+
+    def _sorted(self, loops, P):
+        """The loops that this path fits, and those that it misses."""
+        fit, bad = [], []
+        for x in loops:
+            new, old, M = x[:3]
+            far = np.linalg.norm((np.linalg.inv(M) @ np.linalg.inv(P[old]) @ P[new])[:3, 3])
+            (fit if far <= self.weights.miss else bad).append(x)
+        return fit, bad
 
     def _solve(self, loops, P, bend, bent, held):
         w, K, learn = self.weights, len(bent), self.weights.patch**2
         steps = np.linalg.inv(self.driven[:-1]) @ self.driven[1:]
-        known = [firm(j, j+1, M, w.chain, w.patch, K) for j, M in enumerate(steps)]+[firm(old, new, M, w.loop, w.patch, K) for new, old, M in loops]
+        known = [firm(j, j+1, M, w.chain, w.patch, K) for j, M in enumerate(steps)]+[firm(old, new, M, w.loop, w.patch, K, *more) for new, old, M, *more in loops]
         links, cost, photos = self.measure(P, bent, bend, known)
         before, notes, past = cost, [], []
         if loops:  # poses first: the loops pull the path together

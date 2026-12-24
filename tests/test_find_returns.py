@@ -82,6 +82,9 @@ class SearchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             np.savez(Path(folder)/'one_Moon_2_7.npz', pairs=[(90, 1), (91, 2), (92, 3)], motions=np.stack([np.eye(4)]*3), count=[50, 50, 29], counts=[False, True, True])
             self.assertEqual([x[:2] for x in loops_of(folder, 'Moon_2', 7)], [(91, 2)])  # the last one has too few points
+            self.assertIsNone(loops_of(folder, 'Moon_2', 7)[0][3])
+            np.savez(Path(folder)/'one_Moon_2_8.npz', pairs=[(90, 1), (91, 2)], motions=np.stack([np.eye(4)]*2), count=[50, 50], counts=[True, True], firm=[np.zeros((6, 6)), 2*np.eye(6)])
+            self.assertEqual([None if x[3] is None else x[3][0, 0] for x in loops_of(folder, 'Moon_2', 8)], [None, 2])
 
     def test_what_is_measured_ahead_is_what_the_search_asks_for_before_its_first_loop(self):
         layer = search(make_layer('one', MOON, self.measure, (1024, 1024)), self.true, self.points)
