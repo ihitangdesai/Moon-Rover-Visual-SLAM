@@ -68,9 +68,13 @@ class LoopLayer:
             while len(self.path) < len(self.input):
                 k = len(self.path)
                 self.path.append(self.path[-1] @ np.linalg.inv(self.input[k-1]) @ self.input[k])
+        self._check()
         if search:
             self._search()
         return self.path[-1]
+
+    def _check(self):
+        """Runs for every keyframe, before the search."""
 
     @staticmethod
     def _few(points):
@@ -101,7 +105,11 @@ class LoopLayer:
                 share = max(share, float(seen(self.points[old], P[old], there, self.focal, self.size, r.similar).mean()))
             if share >= r.share:
                 found.append((share, int(old)))
-        return [old for _, old in sorted(found, key=lambda x: (-x[0], x[1]))[:r.tries]]
+        return self._pick([old for _, old in sorted(found, key=lambda x: (-x[0], x[1]))], limits)
+
+    def _pick(self, found, limits):
+        """Which of them to try. found: best first."""
+        return found[:self.rules.tries]
 
     def _search(self):
         r, new = self.rules, len(self.path)-1
@@ -110,7 +118,7 @@ class LoopLayer:
         for old in self.shortlist(limits):
             limit = limits[old]
             got = self.measure(old, new, self.path[old], self.path[new], limit)
-            note = dict(new=new, old=old, worst=float(worst[old]), off=None, passed=False)
+            note = dict(new=new, old=old, worst=float(worst[old]), limit=float(limit), off=None, passed=False)
             self.log.append(note)
             if got is None or got[1] < r.points or not got[2]:
                 continue
@@ -123,21 +131,25 @@ class LoopLayer:
             self._take((new, old, got[0]))
             return
 
-    def _correction(self, new, old, M):
-        """What a match asks for: step in position and turn of the new keyframe, on the path without loops."""
-        there = self.input[old] @ M
-        return there[:3, 3]-self.input[new][:3, 3], there[:3, :3] @ self.input[new][:3, :3].T
+    def _corrections(self, matches):
+        """What each match asks for: step in position and turn of its new keyframe, on the path without loops."""
+        there = [self.input[old] @ M for _, old, M in matches]
+        return [(T[:3, 3]-self.input[m[0]][:3, 3], T[:3, :3] @ self.input[m[0]][:3, :3].T) for T, m in zip(there, matches)]
+
+    def _agreeing(self, asks):
+        """Which corrections agree with the last one and with each other."""
+        r, group = self.rules, [len(asks)-1]
+        fits = lambda a, b: np.linalg.norm(a[0]-b[0]) <= r.apart and degrees(a[1] @ b[1].T) <= r.turned
+        for k in range(len(asks)-2, -1, -1):
+            if all(fits(asks[k], asks[g]) for g in group):
+                group.append(k)
+        return group
 
     def _take(self, one):
         """Accept a match only together with two other recent ones that ask for the same correction."""
         r = self.rules
         self.waiting = [w for w in self.waiting if one[0]-w[0] < r.recent]+[one]
-        asks = [self._correction(*w) for w in self.waiting]
-        fits = lambda a, b: np.linalg.norm(a[0]-b[0]) <= r.apart and degrees(a[1] @ b[1].T) <= r.turned
-        group = [len(asks)-1]
-        for k in range(len(asks)-2, -1, -1):
-            if all(fits(asks[k], asks[g]) for g in group):
-                group.append(k)
+        group = self._agreeing(self._corrections(self.waiting))
         if len(group) < r.agree:
             return
         known = {x[:2] for x in self.loops}

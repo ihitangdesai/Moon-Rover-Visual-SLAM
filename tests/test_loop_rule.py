@@ -1,0 +1,137 @@
+import importlib.util
+import unittest
+
+import numpy as np
+
+from tests.test_loop_layer import FOCAL, MODEL, SIZE, ground_points
+from tests.test_loop_opposite import rover
+from visual_slam.loop_rule import OneRule, OneRuleLayer
+
+
+def there_and_again(length=70, step=1., aside=.3):
+    """Out along a line, a wide turn, and the first stretch again in the same direction. Poses of the camera on a level rover."""
+    out = [rover(k*step, 0, 0) for k in range(length)]
+    out += [rover(length*step+10*np.sin(a), 10-10*np.cos(a), np.degrees(a)) for a in np.linspace(0, np.pi, 20)[1:]]
+    out += [rover((length-k)*step, 20, 180) for k in range(1, length+10)]
+    out += [rover(-10*step-10*np.sin(a), 20-(10+aside/2)*(1-np.cos(a)), 180+np.degrees(a)) for a in np.linspace(0, np.pi, 20)[1:]]
+    return np.array(out+[rover((k-9)*step, -aside, 0) for k in range(40)])
+
+
+def lay(given, measure, rules=OneRule(), search=lambda k: True):
+    layer, rng = OneRuleLayer(MODEL, measure, FOCAL, SIZE, rules), np.random.default_rng(1)
+    for k in range(len(given)):
+        layer.add(given[k:k+1], ground_points(given[k], rng), search=search(k))
+    return layer
+
+
+def moved(true, old, new, by):
+    at = true[new].copy()
+    at[:2, 3] += by
+    return np.linalg.inv(true[old]) @ at
+
+
+def drifted(true, by):
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(true[:, :3, 3], axis=0), axis=1))]
+    given = true.copy()
+    given[:, :2, 3] += np.outer(s/s[-1], by)
+    return given
+
+
+@unittest.skipUnless(importlib.util.find_spec('gtsam'), 'GTSAM is not installed')
+class OneRuleTests(unittest.TestCase):
+    def test_repeating_ground_is_noticed_and_a_wrong_tile_is_refused(self):
+        true, tile = there_and_again(), 4.12
+
+        def matcher(old, new, *_):
+            """Takes the tile that looks most alike: the one nearest to where the old photo was taken."""
+            d = true[new][:2, 3]-true[old][:2, 3]
+            return moved(true, old, new, -tile*np.round(d/tile)), 200, True
+        for size, found in ((.5, True), (2.2, False)):  # drift at the return, m. From about 3 m on nobody can tell: GLOBAL_BA_PLAN.md, what can go wrong
+            layer = lay(drifted(true, (size, 0)), matcher)
+            self.assertAlmostEqual(layer.repeat, tile, delta=.1)
+            wrong = [n for n, o, M in layer.loops if np.linalg.norm((true[o] @ M)[:3, 3]-true[n][:3, 3]) > .1]
+            self.assertEqual(wrong, [])
+            self.assertEqual(bool(layer.loops), found, size)
+
+    def test_ordinary_ground_has_no_repeat_distance_and_allows_more_drift(self):
+        true = there_and_again()
+        right = lambda old, new, *_: (moved(true, old, new, (0, 0)), 200, True)
+        for size, found in ((2.5, True), (6., False)):  # 2% of 200 m are 4 m
+            given = drifted(true, (0, size))
+            layer = lay(given, right)
+            self.assertEqual(layer.repeat, np.inf)
+            self.assertEqual(bool(layer.loops), found, size)
+            if found:
+                self.assertLess(np.linalg.norm(layer.path[-1][:3, 3]-true[-1][:3, 3]), .1*size)
+            else:
+                np.testing.assert_array_equal(np.array(layer.path), given)
+
+    def test_mistakes_that_do_not_agree_say_nothing(self):
+        true, rng = there_and_again(), np.random.default_rng(4)
+        layer = lay(true, lambda old, new, *_: (moved(true, old, new, rng.uniform(-9, 9, 2)), 200, True), search=lambda k: False)
+        self.assertTrue(layer.mistakes)
+        self.assertEqual(layer.repeat, np.inf)
+
+    def test_a_car_ahead_that_is_taken_for_the_ground(self):
+        """Such a match says that the rover stood still, so the mistake is the distance between the photos. A few photos of it say nothing."""
+        true = there_and_again()
+        for photos, known in ((6, False), (10, True)):  # more of them do look like repeating ground of 4 m. Loops are then refused, never falsely accepted
+            layer = OneRuleLayer(MODEL, None, FOCAL, SIZE)
+            layer.measure = lambda old, new, *_: (np.eye(4) if 30 <= new < 30+photos else moved(true, old, new, (0, 0)), 200, True)
+            rng = np.random.default_rng(2)
+            for k in range(60):
+                layer.add(true[k:k+1], ground_points(true[k], rng), search=False)
+            self.assertEqual(np.isfinite(layer.repeat), known)
+
+    def test_answers_that_are_only_inexact_are_no_mistakes(self):
+        true = there_and_again()
+
+        def matcher(old, new, *_):
+            far = np.linalg.norm(true[new][:2, 3]-true[old][:2, 3])
+            return moved(true, old, new, (.2*far, 0)), 200, True
+        self.assertEqual(lay(true, matcher, search=lambda k: False).mistakes, [])
+
+    def test_weak_answers_do_not_count(self):
+        true = there_and_again()
+        for answer in (None, (np.eye(4), 29, True), (np.eye(4), 200, False)):
+            layer = lay(true, lambda *_: answer)
+            self.assertEqual((layer.mistakes, layer.loops), ([], []))
+
+    def test_the_photo_for_the_test(self):
+        layer = OneRuleLayer(MODEL, None, FOCAL, SIZE)
+        layer.input = [rover(x, 0, 0) for x in (0, 1, 2, 3.5, 5, 8, 8, 9)]
+        self.assertEqual([layer._back(x) for x in (.4, 1., 3.9, 4.1, 5.8, 9., 9.1)], [6, 6, 4, 4, 3, 0, None])
+
+    def test_tries_lie_apart_along_the_old_path(self):
+        true, asked = there_and_again(), []
+
+        def matcher(old, new, *_):
+            if new-old > 100:
+                asked.append((new, old))
+            return None
+        lay(true, matcher)
+        at = np.r_[0, np.cumsum(np.linalg.norm(np.diff(true[:, :3, 3], axis=0), axis=1))]
+        self.assertTrue(asked)
+        for new in {n for n, _ in asked}:
+            s = np.sort([at[o] for n, o in asked if n == new])
+            self.assertLessEqual(len(s), 5)
+            limit = .02*(at[new]-s.max())
+            self.assertTrue((np.diff(s) >= min(10, limit)-1e-6).all())
+            self.assertGreaterEqual(at[new]-s.max(), 100)
+
+    def test_an_error_in_direction_does_not_hide_agreement(self):
+        """Path turned by 1.5 degrees before the return. The old places asked for lie far apart, so each asks for another step."""
+        layer, a = OneRuleLayer(MODEL, None, FOCAL, SIZE), np.radians(1.5)
+        turn = np.eye(4)
+        turn[:2, :2] = [[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]]
+        true = [rover(x, 0, 0) for x in (0, 30, 60, 0, 30, 60)]
+        layer.input = true[:3]+[turn @ P for P in true[3:]]
+        asks = layer._corrections([(3+k, k, np.linalg.inv(true[k]) @ true[3+k]) for k in range(3)])
+        for step, turned in asks[1:]:
+            np.testing.assert_allclose(step, asks[0][0], atol=1e-9)
+            np.testing.assert_allclose(turned, asks[0][1], atol=1e-9)
+        self.assertEqual(len(layer._agreeing(asks)), 3)
+
+
+if __name__ == '__main__':
+    unittest.main()

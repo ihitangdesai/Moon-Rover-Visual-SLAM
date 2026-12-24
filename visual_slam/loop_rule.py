@@ -1,0 +1,84 @@
+"""One rule for loops on every dataset: the rover tests its own matcher. See GLOBAL_BA_PLAN.md, stage 2.
+
+Each new keyframe is also matched with one a few metres back, where the path itself knows the answer. If three of these
+answers are wrong in the same way, the ground repeats, and the smallest such mistake is the repeat distance. A loop must
+then lie within a quarter of it from where the path expects it. Otherwise only the way driven limits a loop.
+"""
+from dataclasses import dataclass
+
+import numpy as np
+
+from visual_slam.loop_layer import LoopLayer, Rules
+
+
+@dataclass(frozen=True)
+class OneRule(Rules):
+    cap: float = np.inf  # the two fixed limits of today's rule are off
+    tile: float = np.inf
+    driven: float = 100.
+    way: float = .02  # a match may lie this share of the way driven since the old keyframe from the predicted position
+    part: float = .25  # and this share of the repeat distance
+    spread: float = 10.  # m along the old path between two tries, or the limit above if that is smaller
+    test: tuple = (4., 8., 12.)  # m back to the keyframe that the matcher is tested with, one after the other
+    wrong: float = .5  # m off, and
+    wrong_share: float = .25  # of the distance between the two keyframes: an answer further off is a mistake
+
+
+class OneRuleLayer(LoopLayer):
+    """As LoopLayer. The drift model only spreads a correction along the path. It has no say in what is accepted."""
+
+    def __init__(self, drift, measure, focal, size, rules=OneRule(), log=None):
+        super().__init__(drift, measure, focal, size, rules, log)
+        self.repeat = np.inf  # m after which the ground looks the same again, as far as known
+        self.mistakes = []  # recent wrong answers in the test: (new, old, motion new camera to old camera)
+
+    def driven(self):
+        """Metres driven up to each keyframe."""
+        return np.r_[0, np.cumsum(np.linalg.norm(np.diff(np.array(self.path)[:, :3, 3], axis=0), axis=1))]
+
+    def limits(self, worst):
+        s = self.driven()
+        return np.minimum(self.rules.way*(s[-1]-s), self.rules.part*self.repeat)
+
+    def _pick(self, found, limits):
+        """Places apart from each other. The five best are mostly neighbours, all wrong if the first one is."""
+        s, out = self.driven(), []
+        for old in found:
+            if len(out) < self.rules.tries and all(abs(s[old]-s[k]) >= min(self.rules.spread, limits[old])-1e-9 for k in out):
+                out.append(old)
+        return out
+
+    def _corrections(self, matches):
+        """At one common point, the newest keyframe. An error in direction asks for another step at every place."""
+        at, out = self.input[matches[-1][0]][:3, 3], []
+        for new, old, M in matches:
+            C = self.input[old] @ M @ np.linalg.inv(self.input[new])
+            out.append((C[:3, :3] @ at+C[:3, 3]-at, C[:3, :3]))
+        return out
+
+    def _back(self, want):
+        """The keyframe nearest to this many metres back along the way, or None before the rover has driven that far."""
+        far = 0.
+        for old in range(len(self.input)-2, -1, -1):
+            step = np.linalg.norm(self.input[old+1][:3, 3]-self.input[old][:3, 3])
+            far += step
+            if far >= want:
+                return old+1 if want-(far-step) < far-want and old+2 < len(self.input) else old
+        return None
+
+    def _check(self):
+        """The test of the matcher."""
+        r, new = self.rules, len(self.input)-1
+        old = self._back(r.test[new % len(r.test)])
+        got = None if old is None else self.measure(old, new, self.input[old], self.input[new], 0.)
+        if got is None or got[1] < r.points or not got[2]:
+            return
+        one = new, old, got[0]
+        apart = np.linalg.norm(self.input[new][:3, 3]-self.input[old][:3, 3])
+        if np.linalg.norm(self._corrections([one])[0][0]) <= max(r.wrong, r.wrong_share*apart):
+            return
+        self.mistakes = [m for m in self.mistakes if new-m[0] < r.recent]+[one]
+        asks = self._corrections(self.mistakes)
+        group = self._agreeing(asks)
+        if len(group) >= r.agree:
+            self.repeat = min(self.repeat, float(np.linalg.norm(np.mean([asks[k][0] for k in group], 0))))

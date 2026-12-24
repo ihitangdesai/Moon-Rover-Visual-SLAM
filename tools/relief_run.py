@@ -119,7 +119,10 @@ class Route:
 
 def motions(out, name, first, last):
     """ASIFT's motion from every key photo to the last one, as in the pipeline, and the pixels it used."""
-    r = Route(out, name)
+    find_motions(Route(out, name), first, last)
+
+
+def find_motions(r, first, last):
     made, todo = code(), []
     for k in range(max(int(first), 1), min(int(last), r.count-1)+1):
         if r.motion(k).exists():
@@ -155,7 +158,7 @@ def motions(out, name, first, last):
         np.savez(new, code=made, **data)
         new.replace(r.motion(k))
     vo.close()
-    print('done', name, first, last)
+    print('done', r.name, first, last)
 
 
 class Shown:
