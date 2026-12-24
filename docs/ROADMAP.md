@@ -26,6 +26,9 @@ The Moon rover comes first. The same system, with one set of settings and nothin
 **Why step 4d comes before relocalization:** on simulated Moon drives the path is 1 to 2 cm off after the best fit. More accuracy there is not what is missing. Missing are reliability, and proof on
 real photos. The judge built in step 4d, which checks every connection, is also what relocalization needs.
 
+**Before step 4d, faster code:** the two slowest parts, the search of ground patches and the big calculation of the whole drive, are written in C++. The Python version stays as the reference. The C++
+version is used only if the path stays the same within .1 mm on all drives used so far.
+
 **Step 4d, reliable on real photos**
 1. **Look first.** Today's program, unchanged, on a drive in a Moon laboratory, three drone flights and one drive on Mount Etna or Devon Island. This can change the points below.
 2. **Measure every step in two ways, with a judge.** Matched features suggest a motion, and so does following points from photo to photo. Landmarks further away decide.
