@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from tools.global_ba_report import false_steps, filled, judge_steps, turned
+from tools.global_ba_report import errors, false_loops, false_steps, filled, found_again, judge_returns, judge_steps, loop_errors, places, turned, worse
 
 
 def path(count=60, seed=0):
@@ -54,6 +54,61 @@ class StepTests(unittest.TestCase):
         self.assertTrue(good('KITTI_06', {5: .3, 9: .4}, {5: .2}, None))
         self.assertTrue(good('KITTI_06', {}, {}, None))
         self.assertFalse(good('KITTI_00', {}, {7: .2}, None))
+
+
+class ReturnTests(unittest.TestCase):
+    def test_errors(self):
+        T, E = path(), np.eye(4)
+        E[:3, :3], E[:3, 3] = Rotation.from_euler('y', 30, degrees=True).as_matrix(), (5, 1, -2)
+        moved = errors(E @ T, T, 0)  # the same path elsewhere
+        self.assertTrue(all(v < 1e-9 for v in moved.values()))
+        P = T.copy()
+        P[:, 0, 3] += np.linspace(0, 1, 60)
+        found = errors(P, T, 0)
+        self.assertAlmostEqual(found['end'], 1, places=9)
+        self.assertAlmostEqual(found['laid'], np.sqrt(np.mean(np.linspace(0, 1, 60)**2)), places=9)
+        self.assertLess(found['fit'], .1*found['laid'])  # nearly a turn of the whole path, which the fit takes out
+        self.assertAlmostEqual(found['short'], 30/59, delta=.02)
+        self.assertAlmostEqual(errors(P, T, 59)['end'], 0)
+
+    def test_loops_against_the_truth(self):
+        T, pairs, right = path(), np.array([[50, 3], [52, 5]]), []
+        for new, old in pairs:
+            right.append(np.linalg.inv(T[old]) @ T[new])
+        right[1][:3, 3] += (0, .6, 0)
+        off = loop_errors(pairs, right, T)
+        np.testing.assert_allclose(off[:, 0], [0, .6], atol=1e-9)
+        self.assertEqual((false_loops(off, 'Moon_5').tolist(), false_loops(off, 'KITTI_05').tolist()), ([False, True], [False, False]))
+        self.assertEqual(loop_errors(np.zeros((0, 2), int), np.zeros((0, 4, 4)), T).shape, (0, 2))
+
+    def test_places(self):
+        way = np.arange(200.)
+        found = places([(100, 5), (103, 7), (120, 9), (160, 40)])
+        self.assertEqual([[n for n, _ in p] for p in found], [[100, 103, 120], [160]])
+        self.assertTrue(found_again(found[0], [(128, 15)], way))
+        self.assertFalse(found_again(found[0], [(131, 9)], way))  # too late
+        self.assertFalse(found_again(found[0], [(110, 30)], way))  # another old place
+        self.assertFalse(found_again(found[1], [], way))
+
+    def test_worse(self):
+        self.assertFalse(worse([1., 1.1, .9], [1.15, 1.2, 1.1]))
+        self.assertTrue(worse([1., 1.1, .9], [1.3, 1.31, 1.29]))
+
+    def rows(self, **change):
+        one = dict(fit=1., laid=2., end=1., false=0, late=True, loops=4)
+        row = dict(one=dict(one, **change), today=dict(one, end=2.1), missed=[])
+        return {name: [row, row] for name in ('KITTI_00', 'KITTI_05')}
+
+    def test_marks(self):
+        self.assertTrue(all(judge_returns(self.rows()).values()))
+        for change in (dict(false=1), dict(end=1.2), dict(late=False), dict(fit=1.1), dict(laid=2.1)):
+            self.assertFalse(all(judge_returns(self.rows(**change)).values()), change)
+        rows = self.rows()
+        rows['KITTI_05'][0] = dict(rows['KITTI_05'][0], missed=[(1, 2)])
+        self.assertFalse(all(judge_returns(rows).values()))
+        moon = lambda found: {'Moon_5': [dict(one=dict(fit=1, laid=1, end=1, false=0, late=False, loops=n), today=dict(fit=1, laid=1), missed=[]) for n in found]}
+        self.assertTrue(all(judge_returns(moon((4, 3, 0, 3, 4))).values()))
+        self.assertFalse(all(judge_returns(moon((4, 0, 0, 3, 4))).values()))
 
 
 if __name__ == '__main__':
