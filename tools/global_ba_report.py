@@ -3,7 +3,7 @@
   python -m tools.global_ba_report steps OUT      stage 1: false steps, before and after mending
   python -m tools.global_ba_report returns OUT    stage 2: loops with the one rule and with today's rules
   python -m tools.global_ba_report whole OUT LOOPS DRIVES    stage 3: the whole drive against the pose graph with the same loops
-  python -m tools.global_ba_report camera OUT WHOLE          stage 4: the camera check. WHOLE: OUT of stage 3
+  python -m tools.global_ba_report camera OUT WHOLE [fresh]  stage 4: the camera check. WHOLE: OUT of stage 3. fresh: also bent Moon_3 and Moon_4
   python -m tools.global_ba_report keys OUT WHOLE [plain]    stage 5: key photos of the rule against today's. plain: without the camera check
 """
 import json
@@ -264,6 +264,7 @@ def report_whole(out, loops, drives, seeds=SEEDS):
 # ---------- Stage 4 ----------
 
 BENT = {kind: tuple(f'{n}_{kind}_open' for n in ('Moon_2', 'Moon_5')) for kind in PLANTED}
+FRESH = {kind: tuple(f'{n}_{kind}_open' for n in ('Moon_3', 'Moon_4')) for kind in PLANTED}  # of the second attempt, never used to repair the first
 
 
 def judge_camera(rows):
@@ -271,17 +272,20 @@ def judge_camera(rows):
     mean = lambda names, when, key: float(np.mean([np.mean([r[when][key] for r in rows[n]]) for n in names]))
     marks = {'roads at least 15% lower after the fit': mean(ROADS, 'best', 'fit') <= .85*mean(ROADS, 'after', 'fit'),
              'KITTI_00 at most 15% higher after the fit': mean(['KITTI_00'], 'best', 'fit') <= 1.15*mean(['KITTI_00'], 'after', 'fit')}
-    marks.update({f'{n} left alone': not any(r['used'] for r in v) for n, v in rows.items() if n not in ROADS and not any(n in names for names in BENT.values())})
-    for kind, names in BENT.items():  # against the same drives with clean photos
+    marks.update({f'{n} left alone': not any(r['used'] for r in v) for n, v in rows.items() if n not in ROADS and not any(n in names for names in (*BENT.values(), *FRESH.values()))})
+    fresh = [(f'{kind}, fresh drives', kind, names) for kind, names in FRESH.items() if names[0] in rows]
+    for label, kind, names in [(kind, kind, names) for kind, names in BENT.items()]+fresh:  # against the same drives with clean photos
         clean = [n.replace(f'_{kind}', '') for n in names]
         for key, words in (('fit', 'after the fit'), ('laid', 'from the first photo')):
-            marks[f'{kind}: at most 1.5 times the clean error {words}'] = mean(names, 'best', key) <= 1.5*mean(clean, 'after', key)
+            marks[f'{label}: at most 1.5 times the clean error {words}'] = mean(names, 'best', key) <= 1.5*mean(clean, 'after', key)
     return {k: bool(v) for k, v in marks.items()}
 
 
-def report_camera(out, whole, seeds=SEEDS):
+def report_camera(out, whole, fresh='', seeds=SEEDS):
     out, rows = Path(out), {}
     names = [(Path(whole), n) for n in ROADS+('Moon_5',)+BACK+tuple(f'{n}_open' for n in OPEN)]+[(out, n) for v in BENT.values() for n in v]
+    if fresh:
+        names += [(out, n) for v in FRESH.values() for n in v]
     file = lambda folder, name, seed: folder/'whole'/(f"{name.removesuffix('_open')}_{seed}"+('_open' if name.endswith('_open') else '')+'.npz')
     missing = [file(d, n, s).name for d, n in names for s in seeds if not file(d, n, s).exists()]
     if missing:

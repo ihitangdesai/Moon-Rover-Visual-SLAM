@@ -148,6 +148,15 @@ class CameraTests(unittest.TestCase):
             self.assertFalse(all(judge_camera(self.rows(**{name: row})).values()), name)
         self.assertNotIn('Moon_2_lens_open left alone', judge_camera(self.rows()))
 
+    def test_fresh_drives_have_marks_of_their_own(self):
+        clean = {f'Moon_{k}_open': (.04, .04, False) for k in (3, 4)}
+        bent = {f'Moon_{k}_{kind}_open': (3., .05, True) for k in (3, 4) for kind in ('turned', 'lens')}
+        before, now = judge_camera(self.rows(**clean)), judge_camera(self.rows(**clean, **bent))
+        self.assertEqual({k: now[k] for k in before}, before)
+        self.assertEqual((len(now)-len(before), all(now.values())), (4, True))
+        worse = judge_camera(self.rows(**clean, **{**bent, 'Moon_4_lens_open': (3., .08, True)}))
+        self.assertEqual([k for k, good in worse.items() if not good], ['lens, fresh drives: at most 1.5 times the clean error after the fit', 'lens, fresh drives: at most 1.5 times the clean error from the first photo'])
+
 
 class KeyTests(unittest.TestCase):
     """Stage 5: key photos of the rule against today's."""

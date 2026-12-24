@@ -207,6 +207,22 @@ class Keyframe:
         self.good, self.far, self.near = self.good[which], self.far[which], None
 
 
+def keyframe(camera, view, points, dense=False):
+    """A keyframe with its patches: around these left pixels (n x 2) and around the best corners. dense: see ReliefWindow."""
+    far = [corners(view.light, view.found & (view.disparity < FAR), cell=CLOSE)] if dense else []
+    at = np.unique(np.concatenate([points.round().astype(int), corners(view.light, view.found), *far]), axis=0)
+    height, width = view.light.shape
+    at = at[((at > EDGE) & (at < (width-EDGE-1, height-EDGE-1))).all(1)]
+    patches, side = Patches(camera, view.light, view.disparity, at), 2*HALF+1
+    measured = cv.blur(view.found.astype(np.float32), (side, side))[at[:, 1], at[:, 0]] >= .8
+    right, found, alike = patches.find(view.large[1], np.eye(4), True, measured)
+    with np.errstate(invalid='ignore'):
+        found &= np.abs(right[:, 1]-at[:, 1]) < 1
+        least = likeness(alike[found])
+        good = found & (alike > least)
+        return Keyframe(patches, good, good & (at[:, 0]-right[:, 0] < FAR), {0: (np.c_[at, right], good)}, least=least)
+
+
 class ReliefWindow:
     """Give every keyframe to add(). The last `window` poses of the path are refined together, older ones stay."""
 
@@ -265,19 +281,7 @@ class ReliefWindow:
 
     def _keyframe(self, ahead):
         """The last keyframe with its patches. Its ASIFT points are complete now: from the motions to it and from it."""
-        view = self.view
-        far = [corners(view.light, view.found & (view.disparity < FAR), cell=CLOSE)] if self.dense else []
-        at = np.unique(np.concatenate([self.asift.round().astype(int), ahead.round().astype(int), corners(view.light, view.found), *far]), axis=0)
-        height, width = view.light.shape
-        at = at[((at > EDGE) & (at < (width-EDGE-1, height-EDGE-1))).all(1)]
-        patches, side = Patches(self.camera, view.light, view.disparity, at), 2*HALF+1
-        measured = cv.blur(view.found.astype(np.float32), (side, side))[at[:, 1], at[:, 0]] >= .8
-        right, found, alike = patches.find(view.large[1], np.eye(4), True, measured)
-        with np.errstate(invalid='ignore'):
-            found &= np.abs(right[:, 1]-at[:, 1]) < 1
-            least = likeness(alike[found])
-            good = found & (alike > least)
-            return Keyframe(patches, good, good & (at[:, 0]-right[:, 0] < FAR), {0: (np.c_[at, right], good)}, least=least)
+        return keyframe(self.camera, self.view, np.concatenate([self.asift, ahead]), self.dense)
 
     def _motion(self, j, large, motion):
         """The last keyframe's patches, found from ASIFT's motion, refine it."""

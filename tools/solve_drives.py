@@ -31,10 +31,12 @@ def solve(data, driven, camera, loops, workers, say, weights=Weights()):
     with WholeDrive(data, driven, camera, weights, workers=workers, folder='/dev/shm' if os.path.isdir('/dev/shm') else None, say=say) as whole:
         best, plain, more = whole.checked(loops)
     row = dict(seconds=time.perf_counter()-start, used=best is more, fall=1-more.photos/plain.photos, loops=len(loops), numbers=more.bent, leash=more.leash)
-    for key, r in (('path', plain), ('bent', more)):
-        row.update({key: r.path, f'{key}_cost': r.cost, f'{key}_photos': r.photos, f'{key}_rounds': np.array(r.notes).reshape(-1, 3),
-                    f'{key}_change': largest_changes(r.path, driven), f'{key}_dropped': np.array([x[:2] for x in r.dropped], int).reshape(-1, 2)})
-    return row
+    return dict(row, **solution('path', plain, driven), **solution('bent', more, driven))
+
+
+def solution(key, r, driven):
+    return {key: r.path, f'{key}_cost': r.cost, f'{key}_photos': r.photos, f'{key}_rounds': np.array(r.notes).reshape(-1, 3),
+            f'{key}_change': largest_changes(r.path, driven), f'{key}_dropped': np.array([x[:2] for x in r.dropped], int).reshape(-1, 2)}
 
 
 def main(out, drives, loops, name, seed, workers=4):

@@ -368,14 +368,15 @@ def ahead(past):
     return moved(Q, -on[:count]), bent-on[count:]
 
 
-def _leave_with(main, folder):
+def leave_with(main, folder=None):
     """In every process of the pool. main: a pipe that only the main process can close. If that one is stopped or crashes, its helpers would
     otherwise stay, with all their memory."""
     def watch():
         try:
             main.recv()
         except EOFError:
-            shutil.rmtree(folder, ignore_errors=True)
+            if folder:
+                shutil.rmtree(folder, ignore_errors=True)
             os._exit(1)
     threading.Thread(target=watch, daemon=True).start()
 
@@ -393,7 +394,7 @@ class WholeDrive:
                 np.save(Path(self.folder.name)/f'{name}.npy', data[name])
             context = get_context('forkserver')
             theirs, self.alive = context.Pipe(duplex=False)
-            self.source, self.pool = self.folder.name, ProcessPoolExecutor(workers, context, initializer=_leave_with, initargs=(theirs, self.folder.name))
+            self.source, self.pool = self.folder.name, ProcessPoolExecutor(workers, context, initializer=leave_with, initargs=(theirs, self.folder.name))
         self.later = int(np.max(data['gap'], initial=1))  # keyframes after which a patch may still be seen
 
     def __enter__(self):
@@ -420,16 +421,16 @@ class WholeDrive:
         more = self.solve(loops, start=plain.path, bend=Bend())
         return more if more.photos < (1-self.weights.clear)*plain.photos else plain, plain, more
 
-    def solve(self, loops=(), start=None, bend=None):
+    def solve(self, loops=(), start=None, bend=None, bent=None):
         """loops: (new keyframe, old keyframe, motion new camera to old camera), and how firmly each holds, if known (see firm).
-        bend: a Bend, to find the camera's errors as well.
+        bend: a Bend, to find the camera's errors as well. bent: its numbers to start from, if a look before has found some.
 
         Every patch is measured again at the new poses until no pose moves by more than weights.enough. At first all loops hold alike, and
         loosely. So a wrong one is missed and dropped, until all fit: wrong ones that agree hide each other. Only then each one holds as
         firmly as it says. Before, a wrong one would pull the path along and nobody would notice. Dropped ones that fit this path come back:
         a wrong one beside them, or loops that all pull alike, had bent it away from them.
         """
-        loops, P, bent = list(loops), np.array(self.driven if start is None else start, float), np.zeros(bend.size if bend else 0)
+        loops, P, bent = list(loops), np.array(self.driven if start is None else start, float), np.zeros(bend.size if bend else 0) if bent is None else np.array(bent, float)
         held = np.full(len(bent), (self.weights.patch/LEASH)**2)
         firmly = any(A is not None for x in loops for A in x[3:])
         dropped, before, notes = [], None, []

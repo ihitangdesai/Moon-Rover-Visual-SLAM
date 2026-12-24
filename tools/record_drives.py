@@ -19,6 +19,7 @@ import pickle
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from pathlib import Path
 
 import cv2 as cv
@@ -35,7 +36,7 @@ OWN, EARLIER, BENT = RESULTS/'global_ba_v1/out/motions', RESULTS/'less_drift_v1/
 USED = 'KITTI_00', 'KITTI_05', 'KITTI_06', 'Moon_1', 'Moon_2', 'Moon_3', 'Moon_4', 'Moon_5'
 BACK = tuple(f'Back_{k}' for k in range(6))
 PLANTED = 'turned', 'lens'
-WRONG = tuple(f'Moon_{k}_{kind}' for k in (2, 5) for kind in PLANTED)
+WRONG = tuple(f'Moon_{k}_{kind}' for k in (2, 3, 4, 5) for kind in PLANTED)
 TURNED, EDGE = .1, 2.  # degrees, px
 RULE, LAB = '_rule', 'Lab'
 CHOSEN = tuple(n+RULE for n in USED+(LAB,))
@@ -184,6 +185,31 @@ class Route(relief_run.Route):
             raise SystemExit('The laboratory drive is scored with its marker')
         from tools.recordings import photo_poses
         return photo_poses(self.route)
+
+
+@lru_cache(1)
+def _opened(name):
+    return Route(name)
+
+
+class Source:
+    """What a second look needs of a route. Every process opens it by itself."""
+
+    def __init__(self, name, seed):
+        self.name, self.seed = name, int(seed)
+
+    def photo(self, k):
+        return _opened(self.name).photo(k)
+
+    def points(self, k):
+        """Left pixels where ASIFT's motions to keyframe k and from it had points."""
+        r, out = _opened(self.name), [np.zeros((0, 2))]
+        for n, columns in ((k, slice(4, 6)), (k+1, slice(2))):
+            if 0 < n < r.count:
+                with np.load(r.motion(n)) as z:
+                    if f'used{self.seed}' in z.files:
+                        out.append(z[f'used{self.seed}'][:, columns])
+        return np.concatenate(out)
 
 
 def features(name, first, last):

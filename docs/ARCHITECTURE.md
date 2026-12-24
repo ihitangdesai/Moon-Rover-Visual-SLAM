@@ -44,6 +44,7 @@ Being tested in stages, off by default: `KeyframeStereoVO(window=5, relief=True,
 1. `drive_record.py` keeps what the ground patches saw. It looks twice at every step where few patches were found again or the motion jumped, and mends a false one.
 2. `loop_rule.py` finds loops with one rule for every place. The rover tests its own matcher against photos a few metres back, and so learns whether the ground repeats and how often. A loop between photos far apart is inexact, so it counts only where no much nearer pair is known. How much it counts, its own matched points decide, and the same tests tell how exact such a point is.
 3. `whole_drive.py` solves all poses and all patches together at the end, `finish()`. At first every loop counts only a little, so that one to a wrong place stands out and is dropped. Then each gets its full say, and dropped ones that fit this path come back. It can also correct the camera's calibration, if the photos ask for it. `drive_closer.py` ties this to the pipeline.
+   With a wrong calibration the patches were looked for in slightly wrong places. So `second_look.py` then straightens the photos, measures every patch again and solves again, until the path stays. So far only `tools/look_again.py` does this, the pipeline not yet.
 4. `key_photos.py`, with `choose=True`: a photo becomes a keyframe when less than 35% of the last keyframe's patches are found in it. Every keyframe then gets more patches on far ground, which tell the direction. The photos between are followed with the patches alone, without ASIFT.
 
 The lengths in the settings fit a car and a rover. For a small robot that sees the ground nearer than 1.5 m they shrink in proportion.
@@ -55,7 +56,7 @@ The lengths in the settings fit a car and a rover. For a small robot that sees t
 | Bundle adjustment | `local_ba.py`, GTSAM | Works, off by default: position got worse |
 | Patches of ground, far landmarks | `relief.py` | Works, off by default. The most accurate version |
 | Loop closure | `loop_closer.py`, `loop_layer.py`, `drift.py` | Works, off by default |
-| The whole drive at once | `drive_closer.py`, `drive_record.py`, `loop_rule.py`, `whole_drive.py`, `key_photos.py` | Being tested, off by default |
+| The whole drive at once | `drive_closer.py`, `drive_record.py`, `loop_rule.py`, `whole_drive.py`, `second_look.py`, `key_photos.py` | Being tested, off by default |
 | Older loop closure, place recognition | `loop_closure.py`, `place_recognition.py`, `slam_enhanced.py` | **Not functional:** a loop never becomes a constraint, so the path never changes |
 
 ## Known limits
