@@ -66,7 +66,10 @@ def ground(out, r, seed):
         file.parent.mkdir(parents=True, exist_ok=True)
         new = file.with_suffix(f'.{os.getpid()}.tmp.npz')
         np.savez(new, points=np.concatenate(some), count=[len(x) for x in some])
-        new.replace(file)
+        try:
+            new.replace(file)
+        except FileNotFoundError:  # E: refuses this if another part puts the same file there at the same moment
+            file = file if file.exists() else new
     with np.load(file) as z:
         return np.split(z['points'].astype(float), np.cumsum(z['count'])[:-1])
 
