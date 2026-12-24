@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
+from tools.find_returns import level, make_layer
 from tools.record_drives import BACK, PLANTED, RESULTS, USED, Route
 from tools.relief_run import SEEDS
 from visual_slam.drive_record import apart
@@ -213,6 +214,16 @@ def judge_whole(rows):
     return {k: bool(v) for k, v in marks.items()}
 
 
+def chained(name, path, file):
+    """Today's pose graph on this path, with the loops of a result of tools.find_returns."""
+    r = Route(name)
+    layer = make_layer('one', r, None, None)
+    layer.input = layer.path = list(level(r, path))
+    with np.load(file) as z:
+        layer.loops = [(int(new), int(old), M) for (new, old), M in zip(z['pairs'], z['motions'])]
+    return layer._solve() if layer.loops else layer.path
+
+
 def report_whole(out, loops, drives, seeds=SEEDS):
     out, rows = Path(out), {}
     names = [(n, '') for n in ROADS+('Moon_5',)+BACK]+[(n, '_open') for n in OPEN]
@@ -223,19 +234,23 @@ def report_whole(out, loops, drives, seeds=SEEDS):
         T, v = Route(name).truth(), []
         for seed in seeds:
             with np.load(out/'whole'/f'{name}_{seed}{tag}.npz') as z, np.load(Path(drives)/f'{name}_{seed}.npz') as d:
-                if tag:
-                    before = d['path']
-                else:
-                    with np.load(Path(loops)/f'one_{name}_{seed}.npz') as g:
-                        before = g['after']
+                before = false = d['path']
+                if not tag:
+                    file = Path(loops)/f'one_{name}_{seed}.npz'
+                    with np.load(file) as g:
+                        before = false = g['after']
+                    if len(d['mended']):  # today's program does not mend. Beside the marks only
+                        false = chained(name, d['final'], file)
                 v.append(dict(seed=seed, driven=errors(d['final'], T, start(name)), before=errors(before, T, start(name)), after=errors(z['path'], T, start(name)),
+                              unmended=errors(false, T, start(name)), mended=len(d['mended']),
                               bent=errors(z['bent'], T, start(name)), fall=float(z['fall']), change=z['path_change'].tolist(), bent_change=z['bent_change'].tolist(),
                               loops=int(z['loops']), dropped=len(z['path_dropped']), seconds=float(z['seconds']), used=bool(z['used'])))
         rows[name+tag] = v
         text = lambda k: ' -> '.join(f"{np.mean([r[w][k] for r in v]):.4f}" for w in ('before', 'after', 'bent'))
         print(f"{name+tag:12} pose graph -> whole drive -> with camera check | after the fit {text('fit')} | from photo {start(name)} {text('laid')} | end {text('end')} | over {SHORT} photos {text('short')}"
               f" | camera error falls {100*min(r['fall'] for r in v):.2f} to {100*max(r['fall'] for r in v):.2f}% | loops {[r['loops'] for r in v]}, dropped {[r['dropped'] for r in v]}"
-              f" | largest step change {max(r['change'][0] for r in v):.3f} m {max(r['change'][1] for r in v):.2f} deg | {np.mean([r['seconds'] for r in v]):.0f} s", flush=True)
+              f" | largest step change {max(r['change'][0] for r in v):.3f} m {max(r['change'][1] for r in v):.2f} deg | {np.mean([r['seconds'] for r in v]):.0f} s"
+              + (f" | pose graph with the false steps left in: {np.mean([r['unmended']['fit'] for r in v]):.4f}, {np.mean([r['unmended']['laid'] for r in v]):.4f}" if any(r['mended'] for r in v) else ''), flush=True)
     marks = judge_whole(rows)
     (out/'report_whole.json').write_text(json.dumps(dict(passed=all(marks.values()), marks=marks, drives=rows), indent=1))
     for mark, good in marks.items():
