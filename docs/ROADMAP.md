@@ -71,6 +71,7 @@ real photos. The judge built in step 4d, which checks every connection, is also 
 - Depth for the left edge of the photo, and a second depth for every patch. Both were tried on 2026-12-24 and missed their mark.
 - Direction from the sun or shadows, and maps from orbit. No measured gain found for a stereo camera alone, or only useful once the drift is above half a metre.
 - Learned features as the core. The best ones need a GPU. As a helper only after a test.
+- A GPU to make our tests faster. Only the big calculation of the whole drive would give the same result there, and it matters only on long drives. The code for the processor gets faster instead, which helps the rover too.
 
 ## Main risks
 - Nearly all results so far come from simulated Moon photos and from KITTI. Real Moon-like ground may behave differently.
