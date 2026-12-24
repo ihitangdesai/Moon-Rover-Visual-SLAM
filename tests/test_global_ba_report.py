@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from tools.global_ba_report import errors, false_loops, false_steps, filled, found_again, judge_returns, judge_steps, judge_whole, loop_errors, places, turned, worse
+from tools.global_ba_report import errors, false_loops, false_steps, filled, found_again, judge_camera, judge_returns, judge_steps, judge_whole, loop_errors, places, turned, worse
 
 
 def path(count=60, seed=0):
@@ -131,6 +131,21 @@ class WholeTests(unittest.TestCase):
         rows = self.rows()
         rows['KITTI_06'] = [dict(before=dict(fit=1., laid=1., short=1.), after=dict(fit=.99, laid=.99, short=1.), change=(0, 0))]*2
         self.assertFalse(judge_whole(rows)['roads at least 25% lower after the fit'])
+
+
+class CameraTests(unittest.TestCase):
+    def rows(self, **change):
+        row = lambda after, best, used: [dict(after=dict(fit=after, laid=after), best=dict(fit=best, laid=best), used=used)]*2
+        rows = {'KITTI_00': row(1., 1.1, True), 'KITTI_05': row(1., .6, True), 'KITTI_06': row(1., .4, True), 'Moon_2_open': row(.03, .03, False),
+                'Moon_5_open': row(.05, .05, False), 'Moon_5': row(.05, .05, False), 'Back_0': row(.02, .02, False)}
+        rows.update({f'{n}_{k}_open': row(3., .05, True) for n in ('Moon_2', 'Moon_5') for k in ('turned', 'lens')})
+        return {**rows, **{k: row(*v) for k, v in change.items()}}
+
+    def test_marks(self):
+        self.assertTrue(all(judge_camera(self.rows()).values()))
+        for name, row in dict(KITTI_00=(1., 1.2, True), KITTI_05=(1., 1.1, True), Back_0=(.02, .02, True), Moon_2_open=(.03, .03, True), Moon_5_lens_open=(3., .08, True)).items():
+            self.assertFalse(all(judge_camera(self.rows(**{name: row})).values()), name)
+        self.assertNotIn('Moon_2_lens_open left alone', judge_camera(self.rows()))
 
 
 if __name__ == '__main__':

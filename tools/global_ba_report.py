@@ -3,6 +3,7 @@
   python -m tools.global_ba_report steps OUT      stage 1: false steps, before and after mending
   python -m tools.global_ba_report returns OUT    stage 2: loops with the one rule and with today's rules
   python -m tools.global_ba_report whole OUT LOOPS DRIVES    stage 3: the whole drive against the pose graph with the same loops
+  python -m tools.global_ba_report camera OUT WHOLE          stage 4: the camera check. WHOLE: OUT of stage 3
 """
 import json
 import sys
@@ -10,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from tools.record_drives import BACK, RESULTS, USED, Route
+from tools.record_drives import BACK, PLANTED, RESULTS, USED, Route
 from tools.relief_run import SEEDS
 from visual_slam.drive_record import apart
 
@@ -242,5 +243,49 @@ def report_whole(out, loops, drives, seeds=SEEDS):
     print(f"Stage 3 {'PASSED' if all(marks.values()) else 'FAILED'}")
 
 
+# ---------- Stage 4 ----------
+
+BENT = {kind: tuple(f'{n}_{kind}_open' for n in ('Moon_2', 'Moon_5')) for kind in PLANTED}
+
+
+def judge_camera(rows):
+    """rows: {route, with _open for no loops: [per seed: dict(after: errors without the check, best: with it, if it was used, used)]}."""
+    mean = lambda names, when, key: float(np.mean([np.mean([r[when][key] for r in rows[n]]) for n in names]))
+    marks = {'roads at least 15% lower after the fit': mean(ROADS, 'best', 'fit') <= .85*mean(ROADS, 'after', 'fit'),
+             'KITTI_00 at most 15% higher after the fit': mean(['KITTI_00'], 'best', 'fit') <= 1.15*mean(['KITTI_00'], 'after', 'fit')}
+    marks.update({f'{n} left alone': not any(r['used'] for r in v) for n, v in rows.items() if n not in ROADS and not any(n in names for names in BENT.values())})
+    for kind, names in BENT.items():  # against the same drives with clean photos
+        clean = [n.replace(f'_{kind}', '') for n in names]
+        for key, words in (('fit', 'after the fit'), ('laid', 'from the first photo')):
+            marks[f'{kind}: at most 1.5 times the clean error {words}'] = mean(names, 'best', key) <= 1.5*mean(clean, 'after', key)
+    return {k: bool(v) for k, v in marks.items()}
+
+
+def report_camera(out, whole, seeds=SEEDS):
+    out, rows = Path(out), {}
+    names = [(Path(whole), n) for n in ROADS+('Moon_5',)+BACK+tuple(f'{n}_open' for n in OPEN)]+[(out, n) for v in BENT.values() for n in v]
+    file = lambda folder, name, seed: folder/'whole'/(f"{name.removesuffix('_open')}_{seed}"+('_open' if name.endswith('_open') else '')+'.npz')
+    missing = [file(d, n, s).name for d, n in names for s in seeds if not file(d, n, s).exists()]
+    if missing:
+        raise SystemExit(f'{len(missing)} results are missing: {", ".join(missing[:9])}')
+    for folder, name in names:
+        route = name.removesuffix('_open')
+        T, v = Route(route).truth(), []
+        for seed in seeds:
+            with np.load(file(folder, name, seed)) as z:
+                after, more = (errors(z[k], T, start(route)) for k in ('path', 'bent'))
+                v.append(dict(seed=seed, after=after, best=more if z['used'] else after, forced=more, used=bool(z['used']), fall=float(z['fall']),
+                              numbers=z['numbers'].round(3).tolist(), leash=z['leash'].round(3).tolist()))
+        rows[name] = v
+        text = lambda k: ' -> '.join(f"{np.mean([r[w][k] for r in v]):.4f}" for w in ('after', 'best'))
+        print(f"{name:18} used in {sum(r['used'] for r in v)} of {len(v)} | after the fit {text('fit')} | from photo {start(route)} {text('laid')} | end {text('end')} | over {SHORT} photos {text('short')}"
+              f" | photo error falls {100*min(r['fall'] for r in v):.2f} to {100*max(r['fall'] for r in v):.2f}% | if always used {np.mean([r['forced']['fit'] for r in v]):.4f} after the fit", flush=True)
+    marks = judge_camera(rows)
+    (out/'report_camera.json').write_text(json.dumps(dict(passed=all(marks.values()), marks=marks, drives=rows), indent=1))
+    for mark, good in marks.items():
+        print('ok  ' if good else 'FAIL', mark)
+    print(f"Stage 4 {'PASSED' if all(marks.values()) else 'FAILED'}")
+
+
 if __name__ == '__main__':
-    dict(steps=report_steps, returns=report_returns, whole=report_whole)[sys.argv[1]](*sys.argv[2:])
+    dict(steps=report_steps, returns=report_returns, whole=report_whole, camera=report_camera)[sys.argv[1]](*sys.argv[2:])
