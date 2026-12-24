@@ -12,7 +12,10 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 from multiprocessing import get_context
 from pathlib import Path
+import os
+import shutil
 import tempfile
+import threading
 
 import numpy as np
 import scipy.sparse as sparse
@@ -365,6 +368,18 @@ def ahead(past):
     return moved(Q, -on[:count]), bent-on[count:]
 
 
+def _leave_with(main, folder):
+    """In every process of the pool. main: a pipe that only the main process can close. If that one is stopped or crashes, its helpers would
+    otherwise stay, with all their memory."""
+    def watch():
+        try:
+            main.recv()
+        except EOFError:
+            shutil.rmtree(folder, ignore_errors=True)
+            os._exit(1)
+    threading.Thread(target=watch, daemon=True).start()
+
+
 class WholeDrive:
     """data: arrays() of DriveRecord. driven: its path. folder: for the patches while several processes work. Use it in a with statement."""
 
@@ -376,7 +391,9 @@ class WholeDrive:
             self.folder = tempfile.TemporaryDirectory(dir=folder, prefix='whole_drive_')
             for name in STORED:
                 np.save(Path(self.folder.name)/f'{name}.npy', data[name])
-            self.source, self.pool = self.folder.name, ProcessPoolExecutor(workers, get_context('forkserver'))
+            context = get_context('forkserver')
+            theirs, self.alive = context.Pipe(duplex=False)
+            self.source, self.pool = self.folder.name, ProcessPoolExecutor(workers, context, initializer=_leave_with, initargs=(theirs, self.folder.name))
         self.later = int(np.max(data['gap'], initial=1))  # keyframes after which a patch may still be seen
 
     def __enter__(self):

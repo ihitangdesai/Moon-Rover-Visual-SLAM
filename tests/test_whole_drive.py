@@ -1,4 +1,10 @@
+import os
+import subprocess
+import sys
+import tempfile
+import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import numpy as np
@@ -175,6 +181,25 @@ class DriveTests(unittest.TestCase):
         data, start = patches(true, noise=.1), shaken(true)
         with WholeDrive(data, start, CAMERA) as one, WholeDrive(data, start, CAMERA, workers=2) as two:
             np.testing.assert_allclose(one.solve().path, two.solve().path, atol=1e-10)
+
+    def test_the_helpers_leave_when_the_main_process_is_gone(self):
+        """However it ended. They held .4 GB each on a long road, and the patches lay in memory too."""
+        code = """import os, time
+from tests.test_whole_drive import CAMERA, WholeDrive, drive, patches
+true = drive(10)
+whole = WholeDrive(patches(true), true, CAMERA, workers=2, folder=%r)
+print('HELPERS', *{job.result() for job in [whole.pool.submit(os.getpid) for _ in range(20)]}, flush=True)
+time.sleep(60)"""
+        with tempfile.TemporaryDirectory() as folder:
+            main = subprocess.Popen([sys.executable, '-c', code % folder], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, cwd=Path(__file__).parents[1])
+            helpers = next(line for line in main.stdout if line.startswith('HELPERS')).split()[1:]
+            self.assertTrue(helpers)
+            self.assertEqual(len(os.listdir(folder)), 1)
+            main.kill()
+            main.wait()
+            main.stdout.close()
+            left = lambda: os.listdir(folder)+[p for p in helpers if Path(f'/proc/{p}').exists()]
+            self.assertTrue(any(not left() or time.sleep(.1) for _ in range(100)), left())
 
     def test_a_loop_takes_out_the_drift_and_a_wrong_one_is_dropped(self):
         """With and without patches. Without them only the driven steps and the loops decide."""
