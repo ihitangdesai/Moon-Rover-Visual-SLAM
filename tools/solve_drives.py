@@ -13,7 +13,8 @@ from pathlib import Path
 import numpy as np
 
 from tools.record_drives import Route
-from visual_slam.whole_drive import WholeDrive, largest_changes
+from visual_slam.drive_record import unit
+from visual_slam.whole_drive import Weights, WholeDrive, largest_changes
 
 LOOPS = 30  # points that a loop needs
 
@@ -23,10 +24,10 @@ def loops_of(folder, name, seed):
         return [(int(new), int(old), M) for (new, old), M, n in zip(z['pairs'], z['motions'], z['count']) if n >= LOOPS]
 
 
-def solve(data, driven, camera, loops, workers, say):
+def solve(data, driven, camera, loops, workers, say, weights=Weights()):
     """Both solutions of a drive, as plain arrays."""
     start = time.perf_counter()
-    with WholeDrive(data, driven, camera, workers=workers, folder='/dev/shm' if os.path.isdir('/dev/shm') else None, say=say) as whole:
+    with WholeDrive(data, driven, camera, weights, workers=workers, folder='/dev/shm' if os.path.isdir('/dev/shm') else None, say=say) as whole:
         best, plain, more = whole.checked(loops)
     row = dict(seconds=time.perf_counter()-start, used=best is more, fall=1-more.photos/plain.photos, loops=len(loops), numbers=more.bent, leash=more.leash)
     for key, r in (('path', plain), ('bent', more)):
@@ -43,7 +44,8 @@ def main(out, drives, loops, name, seed, workers=4):
         return
     with np.load(Path(drives)/f'{name}_{seed}.npz') as z:
         data = {k: z[k] for k in ('own', 'gap', 'idx', 'pix', 'p0', 'v0', 'path')}
-    row = solve(data, data['path'], r.camera, [] if tag else loops_of(loops, name, seed), int(workers), lambda text: print(name, seed, text, flush=True))
+        size = unit(z['ground']) if 'ground' in z.files else 1  # drives recorded before this was kept all have 1
+    row = solve(data, data['path'], r.camera, [] if tag else loops_of(loops, name, seed), int(workers), lambda text: print(name, seed, text, flush=True), Weights().sized(size))
     file.parent.mkdir(parents=True, exist_ok=True)
     new = file.with_suffix('.tmp.npz')
     np.savez(new, **row)

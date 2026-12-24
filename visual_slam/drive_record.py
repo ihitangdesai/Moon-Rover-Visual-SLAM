@@ -75,7 +75,7 @@ class DriveRecord:
         """Everything as plain arrays.
 
         own: pixels of all patches in their own pair. gap, idx, pix: one row per view, keyframes later, number of the patch
-        in its keyframe, pixels. p0 and v0: where the patches and the views of every keyframe begin.
+        in its keyframe, pixels. p0 and v0: where the patches and the views of every keyframe begin. ground: distance of the ground, for unit().
         """
         if not self.own:
             raise ValueError('A drive needs at least two keyframes')
@@ -83,7 +83,7 @@ class DriveRecord:
                 for h in range(len(self.own))]
         gap, idx, pix = (np.concatenate(x) for x in zip(*(r for one in rows for r in one)))
         return dict(own=np.concatenate(self.own), gap=gap, idx=idx, pix=pix, p0=np.cumsum([0]+[len(x) for x in self.own]),
-                    v0=np.cumsum([0]+[sum(len(r[0]) for r in one) for one in rows]))
+                    v0=np.cumsum([0]+[sum(len(r[0]) for r in one) for one in rows]), ground=np.array(self.ground))
 
     def _large(self, b):
         return [enlarge(light(x)) for x in self.photos[b]]

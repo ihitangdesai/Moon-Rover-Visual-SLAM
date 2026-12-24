@@ -64,6 +64,19 @@ class SearchTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             make_layer('other', MOON, None, (1, 1))
 
+    def test_a_small_robot_gets_shorter_lengths(self):
+        """The same drive at half the size, by a robot that sees the ground at .75 m, gives the same loops at half the size."""
+        given = drifted(self.true, (.2, 0))
+        small = given.copy(), self.true.copy()
+        for P in small:
+            P[:, :3, 3] /= 2
+        half = lambda old, new, *_: (moved(small[1], old, new, (0, 0)), 200, True)
+        layer = search(make_layer('one', MOON, self.measure, (1024, 1024)), given, self.points, ground=np.full(len(given), 1.8))
+        other = search(make_layer('one', MOON, half, (1024, 1024)), small[0], [p/2 for p in self.points], ground=np.full(len(given), .75))
+        self.assertGreater(len(layer.loops), 3)
+        self.assertEqual([x[:2] for x in layer.loops], [x[:2] for x in other.loops])
+        self.assertEqual((layer.rules.spread, other.rules.spread, other.rules.test), (10, 5, (2, 4, 6)))
+
     def test_what_is_measured_ahead_is_what_the_search_asks_for_before_its_first_loop(self):
         layer = search(make_layer('one', MOON, self.measure, (1024, 1024)), self.true, self.points)
         first = layer.loops[0][0]

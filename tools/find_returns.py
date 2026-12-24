@@ -20,6 +20,7 @@ from tools.loop_kitti import LEVEL
 from tools.lunar_score import published_mount
 from tools.record_drives import LAB, RESULTS, Route
 from visual_slam.drift import LUNAR, DriftModel
+from visual_slam.drive_record import unit
 from visual_slam.loop_layer import LoopLayer, Rules
 from visual_slam.loop_rule import OneRuleLayer
 
@@ -124,16 +125,19 @@ def ahead(out, drives, name, seed, part, parts, only=''):
     print('done', name, seed, part, parts, 'measured', measure.new, flush=True)
 
 
-def load(drives, name, seed):
+def load(drives, name, seed, what='path'):
     with np.load(Path(drives)/f'{name}_{seed}.npz') as z:
         if 'lost' in z.files and int(z['lost']):
             raise SystemExit(f'{name} seed {seed} lost its path')
-        return z['path']
+        return z[what] if what in z.files else np.zeros(0)
 
 
-def search(layer, P, points, allowed=None, say=None):
-    """Gives the layer one key photo after the other."""
+def search(layer, P, points, allowed=None, say=None, ground=()):
+    """Gives the layer one key photo after the other. ground: its distance in every key photo. In the pipeline three newer ones are known by then."""
+    rules = layer.rules
     for k in range(len(P)):
+        if len(ground):
+            layer.rules = rules.sized(unit(ground[:k+4]))
         layer.add(P[max(k-1, 0):k+1], points[k], search=allowed is None or bool(allowed[k]))
         if say and k % 500 == 0:
             say(k)
@@ -148,7 +152,8 @@ def run(out, drives, name, seed, rule):
     path, measure, start = load(drives, name, seed), matches(out, r, seed), time.time()
     layer = make_layer(rule, r, measure, r.photo(0)[0].shape[::-1])
     search(layer, level(r, path), ground(out, r, seed), r.allowed if r.photos else None,
-           lambda k: print(rule, name, seed, k, 'tried', len(layer.log), 'loops', len(layer.loops), 'measured', measure.new, f'{time.time()-start:.0f} s', flush=True))
+           lambda k: print(rule, name, seed, k, 'tried', len(layer.log), 'loops', len(layer.loops), 'measured', measure.new, f'{time.time()-start:.0f} s', flush=True),
+           load(drives, name, seed, 'ground') if rule == 'one' else ())
     file.parent.mkdir(parents=True, exist_ok=True)
     points = {(n['new'], n['old']): n['points'] for n in layer.log if n['passed']}
     new = file.with_suffix('.tmp.npz')
