@@ -1,10 +1,18 @@
+import json
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+from unittest import mock
 
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from tools import global_ba_report
 from tools.global_ba_report import (
-    at_photos, errors, false_loops, false_steps, filled, found_again, judge_camera, judge_keys, judge_returns, judge_steps, judge_whole, loop_errors, places, turned, worse)
+    at_photos, clearly, errors, false_loops, false_steps, filled, found_again, judge_camera, judge_first, judge_keys, judge_returns, judge_steps, judge_whole, loop_errors, places,
+    report_first, report_keys, report_loops, turned, worse)
 
 
 def path(count=60, seed=0):
@@ -174,6 +182,55 @@ class KeyTests(unittest.TestCase):
         self.assertTrue(all(judge_keys({'KITTI_06': same}).values()))
         self.assertFalse(judge_keys({'KITTI_06': [row(1+.01*k, 1.1+.01*k) for k in range(5)]})['KITTI_06 not worse'])
         self.assertFalse(judge_keys({'KITTI_06': same[:4]+[row(1, 1, 1)]})['no false loop'])
+
+    def test_when_the_first_seed_ends_the_stage(self):
+        today = [1., 1.02, .98, 1.01, .99]
+        self.assertEqual([clearly(today, x) for x in (.5, 1.1, 1.19, 1.21)], [False, False, False, True])
+        self.assertEqual([clearly([1., 1.4, .6, 1.2, .8], x) for x in (1.3, 1.6, 1.7)], [False, False, True])  # seeds that differ much
+        row = lambda fit, laid, false=0: dict(today=[dict(fit=x, laid=3*x) for x in today], rule=dict(fit=fit, laid=laid), false=false)
+        self.assertEqual(judge_first(dict(a=row(1.1, 3.3), b_open=row(.5, 1.))), [])
+        self.assertEqual(judge_first(dict(a=row(1.1, 3.3, 2), b_open=row(.5, 4.))), ['a: 2 false loops', 'b_open: 33% worse from the start'])
+
+    def test_reports_from_files(self):
+        T, keys = path(60, 3), np.array([0, 7, 20, 41])
+        motions = np.linalg.inv(T[[max(k for k in keys if k <= n) for n in range(60)]]) @ T
+        long = lambda X, by: np.array([np.block([[x[:3, :3], by*x[:3, 3:]], [np.zeros((1, 3)), np.ones((1, 1))]]) for x in X])
+
+        class Route:
+            road = True
+
+            def __init__(self, name):
+                self.rule, self.picked = name.endswith('_rule'), folder/'picked.npz'
+
+            def truth(self):
+                return T[keys] if self.rule else T
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(global_ba_report, 'Route', Route):
+            folder = Path(folder)
+            np.savez(folder/'picked.npz', keys=keys, motions=motions)
+            for d in ('today/whole', 'rule/whole', 'rule/loops'):
+                (folder/d).mkdir(parents=True)
+            save = lambda file, P, used: np.savez(file, path=long(P, 1.5) if used else P, bent=P if used else long(P, 1.5), used=used, loops=3, seconds=5.)
+            for k, seed in enumerate((42, 7)):
+                for end in ('', '_open'):
+                    save(folder/f'today/whole/KITTI_06_{seed}{end}.npz', long(T, 1.01+.001*k), bool(end))
+                    save(folder/f'rule/whole/KITTI_06_rule_{seed}{end}.npz', long(T[keys], 1.005), not end)
+                np.savez(folder/f'rule/loops/one_KITTI_06_rule_{seed}.npz', pairs=[(3, 0)], motions=np.linalg.inv(T[:1]) @ T[keys][3:])
+            said, given = StringIO(), dict(names=('KITTI_06', 'KITTI_06_open'), seeds=(42, 7))
+            with redirect_stdout(said), mock.patch.object(global_ba_report, 'KEYS', ('KITTI_06', 'KITTI_06_open')):
+                report_keys(folder/'rule', folder/'today', **given)
+                judged = json.loads((folder/'rule/report_keys.json').read_text())
+                self.assertEqual((judged['passed'], len(judged['marks'])), (True, 3))
+                self.assertEqual({k: judged['drives']['KITTI_06'][1][k] for k in ('seed', 'false', 'keys', 'loops', 'used')}, dict(seed=7, false=0, keys=[60, 4], loops=[3, 3], used=[False, True]))
+                self.assertLess(judged['drives']['KITTI_06'][1]['rule']['fit'], judged['drives']['KITTI_06'][1]['today']['fit'])
+                self.assertTrue(report_first(folder/'rule', folder/'today', '7', **given) and report_loops(folder/'rule', '42', '7'))
+                self.assertNotIn('drives', json.loads((folder/'rule/report_first.json').read_text()))  # no errors before the end
+                save(folder/'rule/whole/KITTI_06_rule_7_open.npz', long(T[keys], 1.05), False)
+                self.assertFalse(report_first(folder/'rule', folder/'today', 7, **given))
+                np.savez(folder/'rule/loops/one_KITTI_06_rule_7.npz', pairs=[(3, 0)], motions=np.linalg.inv(T[:1]) @ long(T[keys][3:], 1.2))
+                self.assertFalse(report_loops(folder/'rule', 42, 7))
+            self.assertIn('worse from the start', said.getvalue())
+            self.assertIn('false loops: KITTI_06 7', said.getvalue())
 
 
 if __name__ == '__main__':

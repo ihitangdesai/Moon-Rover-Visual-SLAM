@@ -23,6 +23,7 @@
 ## Long or parallel runs
 - Measure one part's peak memory first, then start all parts through `tools/run_parts.py`. It keeps 3 GB free.
 - Long jobs must resume after an interruption without changing their result.
+- No trials beside a run that will be judged.
 
 ## Experiments
 1. Write the question, method, data, metrics and pass mark in a `*_PLAN.md`. Commit it before running.
@@ -30,3 +31,4 @@
 3. No scale fitting. Compare methods over at least five seeds, because one seed can mislead.
 4. Report every result, including failures. Pass marks do not move afterwards. Label anything added later as such.
 5. KITTI 10 is held out until the final validation. It is used once.
+6. To save time, one seed may run first on all drives. It can end a test early by a rule written in the plan, but never pass it.

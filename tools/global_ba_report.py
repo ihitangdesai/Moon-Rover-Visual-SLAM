@@ -5,6 +5,8 @@
   python -m tools.global_ba_report whole OUT LOOPS DRIVES    stage 3: the whole drive against the pose graph with the same loops
   python -m tools.global_ba_report camera OUT WHOLE [fresh]  stage 4: the camera check. WHOLE: OUT of stage 3. fresh: also bent Moon_3 and Moon_4
   python -m tools.global_ba_report keys OUT WHOLE [plain]    stage 5: key photos of the rule against today's. plain: without the camera check
+  python -m tools.global_ba_report first OUT WHOLE SEED      stage 5 after its first seed: whether the others are worth driving
+  python -m tools.global_ba_report loops OUT SEED ...        stage 5 before the solves: whether a loop is false
 """
 import json
 import sys
@@ -312,6 +314,7 @@ def report_camera(out, whole, fresh='', seeds=SEEDS):
 # ---------- Stage 5 ----------
 
 KEYS = ROADS+('Moon_5',)+tuple(f'Moon_{k}_open' for k in range(1, 6))
+CLEAR = .2  # amendment 15: one seed alone ends the stage if a drive is so much worse than today's seeds on average
 
 
 def at_photos(path, keys, motions, every):
@@ -327,30 +330,84 @@ def judge_keys(rows):
     return {k: bool(v) for k, v in marks.items()}
 
 
+def clearly(today, new):
+    """Whether one seed alone shows that a drive got worse: by more than CLEAR, and by more than twice the deviation of today's seeds."""
+    return bool(new > max((1+CLEAR)*np.mean(today), np.mean(today)+2*np.std(today, ddof=1)))
+
+
+def judge_first(rows):
+    """Why stage 5 ends with its first seed. rows: {route, with _open for no loops: dict(today: errors of every seed, rule: errors, false: loops)}."""
+    why = [f"{n}: {r['false']} false loops" for n, r in rows.items() if r['false']]
+    for n, r in rows.items():
+        for key, words in (('fit', 'after the fit'), ('laid', 'from the start')):
+            today = [x[key] for x in r['today']]
+            if clearly(today, r['rule'][key]):
+                why.append(f"{n}: {100*(r['rule'][key]/np.mean(today)-1):.0f}% worse {words}")
+    return why
+
+
+def split(name):
+    """Route, and the ending of its results."""
+    return (name.removesuffix('_open'), '_open') if name.endswith('_open') else (name, '')
+
+
+def result(folder, name, seed, plain=False, rule=''):
+    """The path that counts, and what else a report tells about it."""
+    route, end = split(name)
+    with np.load(Path(folder)/'whole'/f'{route}{rule}_{seed}{end}.npz') as z:
+        return z['bent'] if z['used'] and not plain else z['path'], dict(loops=int(z['loops']), seconds=float(z['seconds']), used=bool(z['used']))
+
+
+def count_false(out, name, seed):
+    """False loops of a drive with the rule's key photos."""
+    route, end = split(name)
+    if end:
+        return 0
+    with np.load(Path(out)/'loops'/f'one_{route}{RULE}_{seed}.npz') as z:
+        return int(false_loops(loop_errors(z['pairs'], z['motions'], Route(route+RULE).truth()), route).sum())
+
+
+def of_rule(out, name, seed, plain=False):
+    """As result, for a drive with the rule's key photos: its poses at today's key photos."""
+    r = Route(split(name)[0]+RULE)
+    path, more = result(out, name, seed, plain, RULE)
+    with np.load(r.picked) as z:
+        return at_photos(path, z['keys'], z['motions'], 1 if r.road else STEP), dict(more, keys=len(z['keys']), photos=len(z['motions']))
+
+
+def report_loops(out, *seeds):
+    false = [f'{n} {s}' for n in KEYS for s in seeds if count_false(out, n, int(s))]
+    print('STOP, false loops: '+', '.join(false) if false else 'go on: no false loop')
+    return not false
+
+
+def report_first(out, whole, seed, names=KEYS, seeds=SEEDS):
+    """It can end the stage, never pass it. So that nothing can be adjusted in between, it shows errors only if the stage ends."""
+    rows = {}
+    for name in names:
+        T, at = Route(split(name)[0]).truth(), start(name)
+        rows[name] = dict(today=[errors(result(whole, name, s)[0], T, at) for s in seeds], rule=errors(of_rule(out, name, seed)[0], T, at), false=count_false(out, name, seed))
+    why = judge_first(rows)
+    (Path(out)/'report_first.json').write_text(json.dumps(dict(go_on=not why, seed=int(seed), why=why, **(dict(drives=rows) if why else {})), indent=1))
+    print('STOP, stage 5 is missed: '+' | '.join(why) if why else f'go on: seed {seed} does not end the stage')
+    return not why
+
+
 def report_keys(out, whole, plain='', names=KEYS, seeds=SEEDS):
     out, rows = Path(out), {}
-    parts = lambda n: (n.removesuffix('_open'), '_open' if n.endswith('_open') else '')
-    files = {(n, s): (Path(whole)/'whole'/f'{parts(n)[0]}_{s}{parts(n)[1]}.npz', out/'whole'/f'{parts(n)[0]}{RULE}_{s}{parts(n)[1]}.npz') for n in names for s in seeds}
-    missing = [str(f) for pair in files.values() for f in pair if not f.exists()]
+    file = lambda folder, name, seed, rule: Path(folder)/'whole'/f'{split(name)[0]}{rule}_{seed}{split(name)[1]}.npz'
+    missing = [str(f) for n in names for s in seeds for f in (file(whole, n, s, ''), file(out, n, s, RULE)) if not f.exists()]
     if missing:
         raise SystemExit(f'{len(missing)} results are missing: {", ".join(missing[:9])}')
-    best = lambda z: z['bent'] if z['used'] and not plain else z['path']
     for name in names:
-        route, v = parts(name)[0], []
-        r, T = Route(route+RULE), Route(route).truth()
-        with np.load(r.picked) as z:
-            keys, motions = z['keys'], z['motions']
+        T, at, v = Route(split(name)[0]).truth(), start(name), []
         for seed in seeds:
-            with np.load(files[name, seed][0]) as a, np.load(files[name, seed][1]) as b:
-                rule = at_photos(best(b), keys, motions, 1 if r.road else STEP)
-                v.append(dict(seed=seed, today=errors(best(a), T, start(route)), rule=errors(rule, T, start(route)), false=0, loops=[int(a['loops']), int(b['loops'])],
-                              seconds=[float(a['seconds']), float(b['seconds'])], used=[bool(a['used']), bool(b['used'])], keys=[len(T), len(keys)]))
-            if not name.endswith('_open'):
-                with np.load(out/'loops'/f'one_{route}{RULE}_{seed}.npz') as z:
-                    v[-1]['false'] = int(false_loops(loop_errors(z['pairs'], z['motions'], r.truth()), route).sum())
+            (a, today), (b, rule) = result(whole, name, seed, plain), of_rule(out, name, seed, plain)
+            v.append(dict(seed=seed, today=errors(a, T, at), rule=errors(b, T, at), false=count_false(out, name, seed), keys=[len(T), rule['keys']],
+                          **{k: [today[k], rule[k]] for k in ('loops', 'seconds', 'used')}))
         rows[name] = v
         text = lambda k: ' -> '.join(f"{np.mean([x[w][k] for x in v]):.4f}" for w in ('today', 'rule'))
-        print(f"{name:12} key photos {len(T)} -> {len(keys)} of {len(motions)} | after the fit {text('fit')} | from photo {start(route)} {text('laid')} | end {text('end')} | over {SHORT} photos {text('short')}"
+        print(f"{name:12} key photos {len(T)} -> {rule['keys']} of {rule['photos']} | after the fit {text('fit')} | from photo {at} {text('laid')} | end {text('end')} | over {SHORT} photos {text('short')}"
               f" | loops {[x['loops'] for x in v]}, false {[x['false'] for x in v]} | camera check used {[x['used'] for x in v]}", flush=True)
     marks = judge_keys(rows)
     (out/'report_keys.json').write_text(json.dumps(dict(passed=all(marks.values()), marks=marks, plain=bool(plain), drives=rows), indent=1))
@@ -360,4 +417,5 @@ def report_keys(out, whole, plain='', names=KEYS, seeds=SEEDS):
 
 
 if __name__ == '__main__':
-    dict(steps=report_steps, returns=report_returns, whole=report_whole, camera=report_camera, keys=report_keys)[sys.argv[1]](*sys.argv[2:])
+    good = dict(steps=report_steps, returns=report_returns, whole=report_whole, camera=report_camera, keys=report_keys, first=report_first, loops=report_loops)[sys.argv[1]](*sys.argv[2:])
+    sys.exit(3 if good is False else 0)  # 3: stop
