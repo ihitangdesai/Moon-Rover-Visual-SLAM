@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from tools.global_ba_report import errors, false_loops, false_steps, filled, found_again, judge_returns, judge_steps, loop_errors, places, turned, worse
+from tools.global_ba_report import errors, false_loops, false_steps, filled, found_again, judge_returns, judge_steps, judge_whole, loop_errors, places, turned, worse
 
 
 def path(count=60, seed=0):
@@ -109,6 +109,28 @@ class ReturnTests(unittest.TestCase):
         moon = lambda found: {'Moon_5': [dict(one=dict(fit=1, laid=1, end=1, false=0, late=False, loops=n), today=dict(fit=1, laid=1), missed=[]) for n in found]}
         self.assertTrue(all(judge_returns(moon((4, 3, 0, 3, 4))).values()))
         self.assertFalse(all(judge_returns(moon((4, 0, 0, 3, 4))).values()))
+
+
+class WholeTests(unittest.TestCase):
+    NAMES = 'KITTI_00', 'KITTI_05', 'KITTI_06', 'Moon_5', 'Moon_2_open', 'Moon_3_open', 'Moon_4_open', 'Moon_5_open'
+
+    def rows(self, only=None, change=(.1, 1.), **after):
+        error = dict(fit=1., laid=1., short=1.)
+        good = dict(before=error, after=dict(error, fit=.7, laid=.7), change=(.1, 1.))
+        other = dict(good, after=dict(good['after'], **after), change=change)
+        return {n: [other if only in (None, n) else good]*2 for n in self.NAMES}
+
+    def test_marks(self):
+        self.assertTrue(all(judge_whole(self.rows()).values()))
+        for case in (dict(fit=.8), dict(laid=.8), dict(short=1.06), dict(change=(.31, 1.)), dict(change=(.1, 3.1)), dict(only='Moon_2_open', fit=1.1),
+                     dict(only='Moon_5', laid=.75)):
+            self.assertFalse(all(judge_whole(self.rows(**case)).values()), case)
+        self.assertTrue(all(judge_whole(self.rows(only='KITTI_00', fit=.8)).values()))  # one road less, the mean still 25%
+
+    def test_roads_are_judged_by_their_mean(self):
+        rows = self.rows()
+        rows['KITTI_06'] = [dict(before=dict(fit=1., laid=1., short=1.), after=dict(fit=.99, laid=.99, short=1.), change=(0, 0))]*2
+        self.assertFalse(judge_whole(rows)['roads at least 25% lower after the fit'])
 
 
 if __name__ == '__main__':

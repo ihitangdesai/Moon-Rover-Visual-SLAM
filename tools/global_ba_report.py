@@ -2,6 +2,7 @@
 
   python -m tools.global_ba_report steps OUT      stage 1: false steps, before and after mending
   python -m tools.global_ba_report returns OUT    stage 2: loops with the one rule and with today's rules
+  python -m tools.global_ba_report whole OUT LOOPS DRIVES    stage 3: the whole drive against the pose graph with the same loops
 """
 import json
 import sys
@@ -186,5 +187,60 @@ def report_returns(out, names=ROADS+('Moon_5',)+BACK, seeds=SEEDS):
     print(f"Stage 2 {'PASSED' if all(marks.values()) else 'FAILED'}")
 
 
+# ---------- Stage 3 ----------
+
+OPEN = 'Moon_2', 'Moon_3', 'Moon_4', 'Moon_5'  # judged without loops as well
+TORN = .3, 3.  # m, degrees
+
+
+def judge_whole(rows):
+    """rows: {route, with _open for no loops: [per seed: dict(before, after: errors, change: (m, degrees))]}. before: the pose graph with the same loops."""
+    mean = lambda name, when, key: float(np.mean([r[when][key] for r in rows[name]]))
+    ratio = lambda names, key: np.mean([mean(n, 'after', key) for n in names])/np.mean([mean(n, 'before', key) for n in names])
+    marks = {f'{n} not worse': not any(worse([r['before'][k] for r in v], [r['after'][k] for r in v]) for k in ('fit', 'laid')) for n, v in rows.items()}
+    marks.update({f'{n} over {SHORT} key photos at most 5% higher': mean(n, 'after', 'short') <= 1.05*mean(n, 'before', 'short') for n in rows})
+    marks['no torn step'] = all(r['change'][0] <= TORN[0] and r['change'][1] <= TORN[1] for v in rows.values() for r in v)
+    if all(n in rows for n in ROADS):
+        marks['roads at least 25% lower after the fit'] = ratio(ROADS, 'fit') <= .75
+        marks['roads at least 25% lower from photo 20'] = ratio(ROADS, 'laid') <= .75
+    still = [f'{n}_open' for n in OPEN]
+    if all(n in rows for n in still):
+        marks['Moon without loops at least 5% lower after the fit'] = ratio(still, 'fit') <= .95
+        marks['Moon without loops at least 5% lower from the first photo'] = ratio(still, 'laid') <= .95
+    if 'Moon_5' in rows and 'Moon_5_open' in rows:
+        marks['Moon_5 with loops not worse than without'] = not worse([r['after']['laid'] for r in rows['Moon_5_open']], [r['after']['laid'] for r in rows['Moon_5']])
+    return {k: bool(v) for k, v in marks.items()}
+
+
+def report_whole(out, loops, drives, seeds=SEEDS):
+    out, rows = Path(out), {}
+    names = [(n, '') for n in ROADS+('Moon_5',)+BACK]+[(n, '_open') for n in OPEN]
+    missing = [f'{n}_{s}{tag}' for n, tag in names for s in seeds if not (out/'whole'/f'{n}_{s}{tag}.npz').exists()]
+    if missing:
+        raise SystemExit(f'{len(missing)} results are missing: {", ".join(missing[:9])}')
+    for name, tag in names:
+        T, v = Route(name).truth(), []
+        for seed in seeds:
+            with np.load(out/'whole'/f'{name}_{seed}{tag}.npz') as z, np.load(Path(drives)/f'{name}_{seed}.npz') as d:
+                if tag:
+                    before = d['path']
+                else:
+                    with np.load(Path(loops)/f'one_{name}_{seed}.npz') as g:
+                        before = g['after']
+                v.append(dict(seed=seed, driven=errors(d['final'], T, start(name)), before=errors(before, T, start(name)), after=errors(z['path'], T, start(name)),
+                              bent=errors(z['bent'], T, start(name)), fall=float(z['fall']), change=z['path_change'].tolist(), bent_change=z['bent_change'].tolist(),
+                              loops=int(z['loops']), dropped=len(z['path_dropped']), seconds=float(z['seconds']), seconds_bent=float(z['seconds_bent'])))
+        rows[name+tag] = v
+        text = lambda k: ' -> '.join(f"{np.mean([r[w][k] for r in v]):.4f}" for w in ('before', 'after', 'bent'))
+        print(f"{name+tag:12} pose graph -> whole drive -> with camera check | after the fit {text('fit')} | from photo {start(name)} {text('laid')} | end {text('end')} | over {SHORT} photos {text('short')}"
+              f" | camera error falls {100*min(r['fall'] for r in v):.2f} to {100*max(r['fall'] for r in v):.2f}% | loops {[r['loops'] for r in v]}, dropped {[r['dropped'] for r in v]}"
+              f" | largest step change {max(r['change'][0] for r in v):.3f} m {max(r['change'][1] for r in v):.2f} deg | {np.mean([r['seconds'] for r in v]):.0f} s", flush=True)
+    marks = judge_whole(rows)
+    (out/'report_whole.json').write_text(json.dumps(dict(passed=all(marks.values()), marks=marks, drives=rows), indent=1))
+    for mark, good in marks.items():
+        print('ok  ' if good else 'FAIL', mark)
+    print(f"Stage 3 {'PASSED' if all(marks.values()) else 'FAILED'}")
+
+
 if __name__ == '__main__':
-    dict(steps=report_steps, returns=report_returns)[sys.argv[1]](*sys.argv[2:])
+    dict(steps=report_steps, returns=report_returns, whole=report_whole)[sys.argv[1]](*sys.argv[2:])
