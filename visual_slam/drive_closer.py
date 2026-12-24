@@ -84,7 +84,7 @@ class DriveCloser:
         self.close()
         weights = self.weights.sized(unit(self.record.ground))
         with WholeDrive(self.record.arrays(), self.record.path, self.vo.core.camera, weights, self.workers, self.temporary) as whole:
-            self.solved, *_ = whole.checked([x[:3] for x in self.loops.layer.loops])
+            self.solved, *_ = whole.checked([x[:3] for x in self.loops.layer.counted()])
         keys = {i: self.start @ P for i, P in zip(self.loops.ids, self.solved.path)}
         return dict(sorted({**{i: self.start @ self.solved.path[k] @ M for i, k, M in self.between}, **keys}.items()))
 

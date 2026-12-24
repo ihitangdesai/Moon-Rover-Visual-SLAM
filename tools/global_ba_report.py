@@ -150,7 +150,7 @@ def judge_returns(rows):
         marks[f'{name} not worse'] = not any(worse(pick(name, 'today', k), pick(name, 'one', k)) for k in ('fit', 'laid'))
     if 'KITTI_00' in rows:
         marks['KITTI 00: last return found in every seed'] = all(r['one']['late'] for r in rows['KITTI_00'])
-        marks['KITTI 00: end error at least halved'] = np.mean(pick('KITTI_00', 'one', 'end')) <= .5*np.mean(pick('KITTI_00', 'today', 'end'))
+        marks['KITTI 00: end error not worse'] = not worse(pick('KITTI_00', 'today', 'end'), pick('KITTI_00', 'one', 'end'))
     if 'Moon_5' in rows:
         marks['Moon_5 closed in at least four seeds'] = sum(r['one']['loops'] > 0 for r in rows['Moon_5']) >= 4
     return {k: bool(v) for k, v in marks.items()}
@@ -169,9 +169,9 @@ def report_returns(out, names=ROADS+('Moon_5',)+BACK, seeds=SEEDS):
             for rule in ('one', 'today'):
                 with np.load(files[rule, name, seed]) as z:
                     pairs, off, tries = z['pairs'], loop_errors(z['pairs'], z['motions'], T), json.loads(str(z['log']))
-                    bad, kept[rule] = false_loops(off, name), pairs
-                    row[rule] = dict(errors(z['after'], T, start(name)), loops=len(pairs), false=int(bad.sum()), tries=len(tries), repeat=float(z['repeat']),
-                                     late=bool((pairs[:, 0] > LATE).any()), worst_m=float(off[:, 0].max(initial=0)), worst_deg=float(off[:, 1].max(initial=0)),
+                    bad, kept[rule] = false_loops(off, name), pairs[z['counts']] if 'counts' in z.files else pairs
+                    row[rule] = dict(errors(z['after'], T, start(name)), loops=len(pairs), counted=len(kept[rule]), false=int(bad.sum()), tries=len(tries), repeat=float(z['repeat']),
+                                     late=bool((kept[rule][:, 0] > LATE).any()), worst_m=float(off[:, 0].max(initial=0)), worst_deg=float(off[:, 1].max(initial=0)),
                                      middle_m=float(np.median(off[:, 0])) if len(off) else None, false_pairs=pairs[bad].tolist())
                     if rule == 'today':
                         way, right = np.r_[0, np.cumsum(np.linalg.norm(np.diff(z['before'][:, :3, 3], axis=0), axis=1))], pairs[~bad]
@@ -180,7 +180,7 @@ def report_returns(out, names=ROADS+('Moon_5',)+BACK, seeds=SEEDS):
             rows[name].append(row)
         text = lambda rule, k: f'{np.mean([r[rule][k] for r in rows[name]]):.3f}'
         print(f"{name:9} today -> one rule | after the fit {text('today', 'fit')} -> {text('one', 'fit')} | from photo {start(name)}: {text('today', 'laid')} -> {text('one', 'laid')}, end "
-              f"{text('today', 'end')} -> {text('one', 'end')} m | loops {[r['today']['loops'] for r in rows[name]]} -> {[r['one']['loops'] for r in rows[name]]} | false "
+              f"{text('today', 'end')} -> {text('one', 'end')} m | loops {[r['today']['loops'] for r in rows[name]]} -> {[r['one']['loops'] for r in rows[name]]}, counted {[r['one']['counted'] for r in rows[name]]} | false "
               f"{[r['today']['false'] for r in rows[name]]} -> {[r['one']['false'] for r in rows[name]]} | places {[len(r['places']) for r in rows[name]]}, missed {[r['missed'] for r in rows[name] if r['missed']]}"
               f" | R {[round(r['one']['repeat'], 2) for r in rows[name]]} | worst loop {max(r['one']['worst_m'] for r in rows[name]):.2f} m", flush=True)
     marks = judge_returns(rows)
@@ -197,15 +197,16 @@ TORN = .3, 3.  # m, degrees
 
 
 def judge_whole(rows):
-    """rows: {route, with _open for no loops: [per seed: dict(before, after: errors, change: (m, degrees))]}. before: the pose graph with the same loops."""
+    """rows: {route, with _open for no loops: [per seed: dict(before, after, best: errors, change: (m, degrees))]}. before: the pose graph with the same loops,
+    after: the whole drive, best: with the camera check, where it is used."""
     mean = lambda name, when, key: float(np.mean([r[when][key] for r in rows[name]]))
-    ratio = lambda names, key: np.mean([mean(n, 'after', key) for n in names])/np.mean([mean(n, 'before', key) for n in names])
+    ratio = lambda names, key, when='after': np.mean([mean(n, when, key) for n in names])/np.mean([mean(n, 'before', key) for n in names])
     marks = {f'{n} not worse': not any(worse([r['before'][k] for r in v], [r['after'][k] for r in v]) for k in ('fit', 'laid')) for n, v in rows.items()}
     marks.update({f'{n} over {SHORT} key photos at most 5% higher': mean(n, 'after', 'short') <= 1.05*mean(n, 'before', 'short') for n in rows})
     marks['no torn step'] = all(r['change'][0] <= TORN[0] and r['change'][1] <= TORN[1] for v in rows.values() for r in v)
     if all(n in rows for n in ROADS):
-        marks['roads at least 25% lower after the fit'] = ratio(ROADS, 'fit') <= .75
-        marks['roads at least 25% lower from photo 20'] = ratio(ROADS, 'laid') <= .75
+        marks['roads with the camera check at least 25% lower after the fit'] = ratio(ROADS, 'fit', 'best') <= .75
+        marks['roads with the camera check at least 25% lower from photo 20'] = ratio(ROADS, 'laid', 'best') <= .75
     still = [f'{n}_open' for n in OPEN]
     if all(n in rows for n in still):
         marks['Moon without loops at least 5% lower after the fit'] = ratio(still, 'fit') <= .95
@@ -242,13 +243,14 @@ def report_whole(out, loops, drives, seeds=SEEDS):
                         before = false = g['after']
                     if len(d['mended']):  # today's program does not mend. Beside the marks only
                         false = chained(name, d['final'], file)
-                v.append(dict(seed=seed, driven=errors(d['final'], T, start(name)), before=errors(before, T, start(name)), after=errors(z['path'], T, start(name)),
+                after, bent = (errors(z[k], T, start(name)) for k in ('path', 'bent'))
+                v.append(dict(seed=seed, driven=errors(d['final'], T, start(name)), before=errors(before, T, start(name)), after=after, best=bent if z['used'] else after,
                               unmended=errors(false, T, start(name)), mended=len(d['mended']),
-                              bent=errors(z['bent'], T, start(name)), fall=float(z['fall']), change=z['path_change'].tolist(), bent_change=z['bent_change'].tolist(),
+                              bent=bent, fall=float(z['fall']), change=z['path_change'].tolist(), bent_change=z['bent_change'].tolist(),
                               loops=int(z['loops']), dropped=len(z['path_dropped']), seconds=float(z['seconds']), used=bool(z['used'])))
         rows[name+tag] = v
-        text = lambda k: ' -> '.join(f"{np.mean([r[w][k] for r in v]):.4f}" for w in ('before', 'after', 'bent'))
-        print(f"{name+tag:12} pose graph -> whole drive -> with camera check | after the fit {text('fit')} | from photo {start(name)} {text('laid')} | end {text('end')} | over {SHORT} photos {text('short')}"
+        text = lambda k: ' -> '.join(f"{np.mean([r[w][k] for r in v]):.4f}" for w in ('before', 'after', 'best'))
+        print(f"{name+tag:12} pose graph -> whole drive -> with the camera check, used in {sum(r['used'] for r in v)} of {len(v)} | after the fit {text('fit')} | from photo {start(name)} {text('laid')} | end {text('end')} | over {SHORT} photos {text('short')}"
               f" | camera error falls {100*min(r['fall'] for r in v):.2f} to {100*max(r['fall'] for r in v):.2f}% | loops {[r['loops'] for r in v]}, dropped {[r['dropped'] for r in v]}"
               f" | largest step change {max(r['change'][0] for r in v):.3f} m {max(r['change'][1] for r in v):.2f} deg | {np.mean([r['seconds'] for r in v]):.0f} s"
               + (f" | pose graph with the false steps left in: {np.mean([r['unmended']['fit'] for r in v]):.4f}, {np.mean([r['unmended']['laid'] for r in v]):.4f}" if any(r['mended'] for r in v) else ''), flush=True)

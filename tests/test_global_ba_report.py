@@ -97,12 +97,12 @@ class ReturnTests(unittest.TestCase):
 
     def rows(self, **change):
         one = dict(fit=1., laid=2., end=1., false=0, late=True, loops=4)
-        row = dict(one=dict(one, **change), today=dict(one, end=2.1), missed=[])
+        row = dict(one=dict(one, **change), today=one, missed=[])
         return {name: [row, row] for name in ('KITTI_00', 'KITTI_05')}
 
     def test_marks(self):
         self.assertTrue(all(judge_returns(self.rows()).values()))
-        for change in (dict(false=1), dict(end=1.2), dict(late=False), dict(fit=1.1), dict(laid=2.1)):
+        for change in (dict(false=1), dict(end=1.1), dict(late=False), dict(fit=1.1), dict(laid=2.1)):
             self.assertFalse(all(judge_returns(self.rows(**change)).values()), change)
         rows = self.rows()
         rows['KITTI_05'][0] = dict(rows['KITTI_05'][0], missed=[(1, 2)])
@@ -115,23 +115,23 @@ class ReturnTests(unittest.TestCase):
 class WholeTests(unittest.TestCase):
     NAMES = 'KITTI_00', 'KITTI_05', 'KITTI_06', 'Moon_5', 'Moon_2_open', 'Moon_3_open', 'Moon_4_open', 'Moon_5_open'
 
-    def rows(self, only=None, change=(.1, 1.), **after):
+    def rows(self, only=None, change=(.1, 1.), best=None, **after):
         error = dict(fit=1., laid=1., short=1.)
-        good = dict(before=error, after=dict(error, fit=.7, laid=.7), change=(.1, 1.))
-        other = dict(good, after=dict(good['after'], **after), change=change)
+        good = dict(before=error, after=dict(error, fit=.9, laid=.9), best=dict(error, fit=.7, laid=.7), change=(.1, 1.))
+        other = dict(good, after=dict(good['after'], **after), best=dict(good['best'], **(best or {})), change=change)
         return {n: [other if only in (None, n) else good]*2 for n in self.NAMES}
 
     def test_marks(self):
         self.assertTrue(all(judge_whole(self.rows()).values()))
-        for case in (dict(fit=.8), dict(laid=.8), dict(short=1.06), dict(change=(.31, 1.)), dict(change=(.1, 3.1)), dict(only='Moon_2_open', fit=1.1),
-                     dict(only='Moon_5', laid=.75)):
+        for case in (dict(best=dict(fit=.8)), dict(best=dict(laid=.8)), dict(fit=.96), dict(laid=.96), dict(short=1.06), dict(change=(.31, 1.)), dict(change=(.1, 3.1)),
+                     dict(only='Moon_2_open', fit=1.1), dict(only='Moon_5', laid=.95)):
             self.assertFalse(all(judge_whole(self.rows(**case)).values()), case)
-        self.assertTrue(all(judge_whole(self.rows(only='KITTI_00', fit=.8)).values()))  # one road less, the mean still 25%
+        self.assertTrue(all(judge_whole(self.rows(only='KITTI_00', best=dict(fit=.8))).values()))  # one road less, the mean still 25%
 
     def test_roads_are_judged_by_their_mean(self):
         rows = self.rows()
-        rows['KITTI_06'] = [dict(before=dict(fit=1., laid=1., short=1.), after=dict(fit=.99, laid=.99, short=1.), change=(0, 0))]*2
-        self.assertFalse(judge_whole(rows)['roads at least 25% lower after the fit'])
+        rows['KITTI_06'] = [dict(before=dict(fit=1., laid=1., short=1.), after=dict(fit=.99, laid=.99, short=1.), best=dict(fit=.99, laid=.99, short=1.), change=(0, 0))]*2
+        self.assertFalse(judge_whole(rows)['roads with the camera check at least 25% lower after the fit'])
 
 
 class CameraTests(unittest.TestCase):

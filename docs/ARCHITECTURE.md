@@ -42,7 +42,7 @@ After a loss no more loops are searched. The 4.12 m is the repeat of LuSNAR's si
 ## The whole drive at once
 Being tested in stages, off by default: `KeyframeStereoVO(window=5, relief=True, whole=...)`, or `live_run ... whole`. No result is claimed yet.
 1. `drive_record.py` keeps what the ground patches saw. It looks twice at every step where few patches were found again or the motion jumped, and mends a false one.
-2. `loop_rule.py` finds loops with one rule for every place. The rover tests its own matcher against photos a few metres back, and so learns whether the ground repeats and how often.
+2. `loop_rule.py` finds loops with one rule for every place. The rover tests its own matcher against photos a few metres back, and so learns whether the ground repeats and how often. A loop between photos far apart is inexact, so it counts only where no much nearer pair is known.
 3. `whole_drive.py` solves all poses and all patches together at the end, `finish()`. It can also correct the camera's calibration, if the photos ask for it. `drive_closer.py` ties this to the pipeline.
 4. `key_photos.py`, with `choose=True`: a photo becomes a keyframe when less than half of the last keyframe's patches are found in it. The photos between are followed with the patches alone, without ASIFT.
 

@@ -62,7 +62,7 @@ class OneRuleTests(unittest.TestCase):
             self.assertEqual(layer.repeat, np.inf)
             self.assertEqual(bool(layer.loops), found, size)
             if found:
-                self.assertLess(np.linalg.norm(layer.path[-1][:3, 3]-true[-1][:3, 3]), .1*size)
+                self.assertLess(np.linalg.norm(layer.path[-1][:3, 3]-true[-1][:3, 3]), .12*size)  # the loops pull softly, and only the near pairs count
             else:
                 np.testing.assert_array_equal(np.array(layer.path), given)
 
@@ -118,6 +118,52 @@ class OneRuleTests(unittest.TestCase):
             limit = .02*(at[new]-s.max())
             self.assertTrue((np.diff(s) >= min(10, limit)-1e-6).all())
             self.assertGreaterEqual(at[new]-s.max(), 100)
+
+    def test_the_nearest_old_photo_is_tried_first(self):
+        """Although the limit allows places up to 4 m away, and the photos taken there show as much."""
+        true, asked = there_and_again(), {}
+
+        def matcher(old, new, *_):
+            if new-old > 100:
+                asked.setdefault(new, old)
+            return None
+        lay(true, matcher)
+        apart = [np.linalg.norm(true[new][:3, 3]-true[old][:3, 3]) for new, old in asked.items() if new >= len(true)-30]  # beside the old path
+        self.assertEqual(len(apart), 30)
+        self.assertLess(max(apart), 1.5)
+
+    def test_a_far_pair_counts_only_without_a_near_one(self):
+        layer = OneRuleLayer(MODEL, None, FOCAL, SIZE)
+
+        def loop(new, far):
+            M = np.eye(4)
+            M[2, 3] = far
+            return new, 0, M
+        layer.loops = [loop(100, 12.), loop(108, 5.9), loop(110, 3.), loop(111, 1.9), loop(112, .1), loop(123, 6.1), loop(130, 14.), loop(131, 12.), loop(135, 25.)]
+        self.assertEqual([x[0] for x in layer.counted()], [111, 112, 123, 131])  # 3 m is over twice .1 m, 1.9 m is always near enough
+        layer.loops = [loop(k, 12.) for k in range(100, 130)]  # the other lane
+        self.assertEqual(layer.counted(), layer.loops)
+        layer.loops, layer.rules = [loop(100, 1.9), loop(101, .1)], layer.rules.sized(.5)
+        self.assertEqual([x[0] for x in layer.counted()], [101])
+
+    def test_inexact_far_pairs_do_not_pull_the_path_off(self):
+        """The last photos see the old place from further and further away, as at the end of KITTI 00. Off by .4 px of depth, all to one side, as real ones are."""
+        true = there_and_again()
+        true = np.concatenate([true, [rover(31+k, -.3, 0) for k in range(12)]])
+
+        def matcher(old, new, *_):
+            old = min(old, 30)  # nothing was seen further along the old path
+            far = np.linalg.norm(true[new][:2, 3]-true[old][:2, 3])
+            return moved(true, old, new, (-.4*far**2/(FOCAL*.31), 0)), 200, True
+        ends = {}
+        for name, further in (('new', 2.), ('all count', np.inf)):
+            layer, rng = OneRuleLayer(MODEL, matcher, FOCAL, SIZE, OneRule(further=further)), np.random.default_rng(1)
+            for k in range(len(true)):
+                layer.add(true[k:k+1], ground_points(true[k], rng))
+            for new in range(len(true)-10, len(true)):  # all of them accepted
+                layer.loops = [x for x in layer.loops if x[0] != new]+[(new, 30, matcher(30, new)[0])]
+            ends[name] = np.linalg.norm(layer._solve()[-1][:3, 3]-true[-1][:3, 3])
+        self.assertLess(ends['new'], .5*ends['all count'])
 
     def test_an_error_in_direction_does_not_hide_agreement(self):
         """Path turned by 1.5 degrees before the return. The old places asked for lie far apart, so each asks for another step."""

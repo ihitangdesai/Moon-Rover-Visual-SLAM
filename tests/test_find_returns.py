@@ -10,6 +10,7 @@ import numpy as np
 from tests.test_loop_layer import ground_points
 from tests.test_loop_rule import drifted, moved, there_and_again
 from tools.find_returns import Matches, make_layer, search, wanted
+from tools.solve_drives import loops_of
 
 MOON = SimpleNamespace(road=False, name='Moon_2', camera=(610.17784, (511.5, 511.5), .31))
 
@@ -76,6 +77,11 @@ class SearchTests(unittest.TestCase):
         self.assertGreater(len(layer.loops), 3)
         self.assertEqual([x[:2] for x in layer.loops], [x[:2] for x in other.loops])
         self.assertEqual((layer.rules.spread, other.rules.spread, other.rules.test), (10, 5, (2, 4, 6)))
+
+    def test_the_solver_gets_only_the_loops_that_count(self):
+        with tempfile.TemporaryDirectory() as folder:
+            np.savez(Path(folder)/'one_Moon_2_7.npz', pairs=[(90, 1), (91, 2), (92, 3)], motions=np.stack([np.eye(4)]*3), count=[50, 50, 29], counts=[False, True, True])
+            self.assertEqual([x[:2] for x in loops_of(folder, 'Moon_2', 7)], [(91, 2)])  # the last one has too few points
 
     def test_what_is_measured_ahead_is_what_the_search_asks_for_before_its_first_loop(self):
         layer = search(make_layer('one', MOON, self.measure, (1024, 1024)), self.true, self.points)

@@ -24,10 +24,13 @@ class OneRule(Rules):
     test: tuple = (4., 8., 12.)  # m back to the keyframe that the matcher is tested with, one after the other
     wrong: float = .5  # m off, and
     wrong_share: float = .25  # of the distance between the two keyframes: an answer further off is a mistake
+    near: float = 2.  # m between the photos of a loop, always near enough. Further apart they may be only
+    further: float = 2.  # times as far as the nearest pair within `recent` keyframes
 
     def sized(self, unit):
         """The same rules for a drive on which a metre means this much. See drive_record.unit."""
-        return self if unit == 1 else replace(self, spread=self.spread*unit, test=tuple(x*unit for x in self.test), wrong=self.wrong*unit, apart=self.apart*unit)
+        return self if unit == 1 else replace(self, spread=self.spread*unit, test=tuple(x*unit for x in self.test), wrong=self.wrong*unit, apart=self.apart*unit,
+                                                     near=self.near*unit)
 
 
 class OneRuleLayer(LoopLayer):
@@ -47,6 +50,19 @@ class OneRuleLayer(LoopLayer):
         far = np.minimum(self.rules.way*(s[-1]-s), self.rules.part*self.repeat)
         far[max(len(s)-self.rules.later, 0):] = 0
         return far
+
+    @staticmethod
+    def _rank(shares):
+        """The predicted place counts first. Seen from a place at the limit, an old photo that far away is as good as the nearest one, but loops between
+        photos far apart are inexact."""
+        return -shares[0], -max(shares)
+
+    def counted(self):
+        """The further apart its two photos, the less exact a loop. On roads, photos under 2 m apart gave .01 m, 12 to 16 m apart .11 to .16 m, mostly to one side.
+        So where a much nearer pair is known, a far one would only pull the path off. Where all pairs are far apart, as on the other lane, they all count."""
+        r = self.rules
+        new, far = np.array([x[0] for x in self.loops]), np.array([np.linalg.norm(x[2][:3, 3]) for x in self.loops])
+        return [x for x, n, d in zip(self.loops, new, far) if d <= max(r.near, r.further*far[np.abs(new-n) <= r.recent].min())]
 
     def _pick(self, found, limits):
         """Places apart from each other. The five best are mostly neighbours, all wrong if the first one is."""

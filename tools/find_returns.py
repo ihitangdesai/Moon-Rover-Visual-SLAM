@@ -5,7 +5,7 @@
   python -m tools.find_returns run OUT DRIVES NAME SEED one|today      one key photo after the other. Never opens a true path
 
 DRIVES/NAME_SEED.npz holds the path. Both rules get the same path and the same matches, which OUT/matches keeps. So every
-command resumes. Writes OUT/loops/one_NAME_SEED.npz: the loops, the path before and after them, and every try.
+command resumes. Writes OUT/loops/one_NAME_SEED.npz: the loops, which of them count, the path before and after them, and every try.
 """
 import json
 import os
@@ -155,10 +155,11 @@ def run(out, drives, name, seed, rule):
            lambda k: print(rule, name, seed, k, 'tried', len(layer.log), 'loops', len(layer.loops), 'measured', measure.new, f'{time.time()-start:.0f} s', flush=True),
            load(drives, name, seed, 'ground') if rule == 'one' else ())
     file.parent.mkdir(parents=True, exist_ok=True)
-    points = {(n['new'], n['old']): n['points'] for n in layer.log if n['passed']}
+    points, counted = {(n['new'], n['old']): n['points'] for n in layer.log if n['passed']}, {x[:2] for x in layer.counted()}
     new = file.with_suffix('.tmp.npz')
     np.savez(new, before=layer.input, after=layer.path, pairs=np.array([x[:2] for x in layer.loops], int).reshape(-1, 2),
              motions=np.array([x[2] for x in layer.loops]).reshape(-1, 4, 4), count=np.array([points[x[:2]] for x in layer.loops], int),
+             counts=np.array([x[:2] in counted for x in layer.loops], bool),
              log=json.dumps(layer.log), repeat=getattr(layer, 'repeat', np.nan))
     new.replace(file)
     print('done', rule, name, seed, 'tried', len(layer.log), 'loops', len(layer.loops), 'measured', measure.new, f'{time.time()-start:.0f} s')

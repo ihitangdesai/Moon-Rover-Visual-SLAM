@@ -98,14 +98,19 @@ class LoopLayer:
         ahead = P[new][:2, 2]/np.linalg.norm(P[new][:2, 2])
         found = []
         for old in np.flatnonzero((left >= r.driven) & (limits > 0) & (np.linalg.norm(p[:, :2]-p[new, :2], axis=1) < 45)):
-            share, move = 0., limits[old]
+            shares, move = [], limits[old]
             for step in ((0, 0), move*ahead, -move*ahead, move*np.array([-ahead[1], ahead[0]]), move*np.array([ahead[1], -ahead[0]])):
                 there = P[new].copy()
                 there[:2, 3] += step
-                share = max(share, float(seen(self.points[old], P[old], there, self.focal, self.size, r.similar).mean()))
-            if share >= r.share:
-                found.append((share, int(old)))
-        return self._pick([old for _, old in sorted(found, key=lambda x: (-x[0], x[1]))], limits)
+                shares.append(float(seen(self.points[old], P[old], there, self.focal, self.size, r.similar).mean()))
+            if max(shares) >= r.share:
+                found.append((self._rank(shares), int(old)))
+        return self._pick([old for _, old in sorted(found)], limits)
+
+    @staticmethod
+    def _rank(shares):
+        """Smallest first. shares: of the old keyframe's ground that the new one sees from the predicted place, and from four places at the limit."""
+        return -max(shares),
 
     def _pick(self, found, limits):
         """Which of them to try. found: best first."""
@@ -156,6 +161,10 @@ class LoopLayer:
         self.loops = sorted(self.loops+[self.waiting[g] for g in group if self.waiting[g][:2] not in known], key=lambda x: x[0])
         self.path = self._solve()
 
+    def counted(self):
+        """The loops that shape the path."""
+        return self.loops
+
     def _solve(self):
         """The path that best fits all motions and loops. The first pose is held."""
         import gtsam
@@ -170,7 +179,7 @@ class LoopLayer:
             graph.add(gtsam.BetweenFactorPose3(k-1, k, gtsam.Pose3(T), gtsam.noiseModel.Gaussian.Covariance(cov)))
         # No outlier loss: with a large correction it ignored all loops, though they were right (plan, amendment 2).
         noise = gtsam.noiseModel.Diagonal.Sigmas(np.r_[np.full(3, np.radians(.3)), np.full(3, .05)])
-        for new, old, M, *_ in self.loops:
+        for new, old, M, *_ in self.counted():
             graph.add(gtsam.BetweenFactorPose3(old, new, gtsam.Pose3(M), noise))
         start = gtsam.LevenbergMarquardtOptimizer(graph, start).optimize()
         return [start.atPose3(k).matrix() for k in range(n)]

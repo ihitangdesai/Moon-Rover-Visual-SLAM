@@ -21,7 +21,7 @@ LOOPS = 30  # points that a loop needs
 
 def loops_of(folder, name, seed):
     with np.load(Path(folder)/f'one_{name}_{seed}.npz') as z:
-        return [(int(new), int(old), M) for (new, old), M, n in zip(z['pairs'], z['motions'], z['count']) if n >= LOOPS]
+        return [(int(new), int(old), M) for (new, old), M, n, use in zip(z['pairs'], z['motions'], z['count'], z['counts']) if use and n >= LOOPS]
 
 
 def solve(data, driven, camera, loops, workers, say, weights=Weights()):
