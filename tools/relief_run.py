@@ -66,7 +66,12 @@ class Route:
 
     def __init__(self, out, name):
         allowed(out, name)
-        self.out, self.name, self.road = Path(out), name, name in ROAD
+        self.out = Path(out)
+        self.open(name)
+
+    def open(self, name):
+        """Photos, times and cameras."""
+        self.name, self.road = name, name.startswith('KITTI')
         if self.road:
             d = KittiDataset(KITTI, name[-2:])
             self.files = [d.frame(i) for i in range(len(d.times))]
