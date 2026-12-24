@@ -1,9 +1,10 @@
 import unittest
+from unittest import mock
 
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from visual_slam.whole_drive import Bend, Weights, WholeDrive, firm, host_link, largest_changes, moved
+from visual_slam.whole_drive import Bend, Weights, WholeDrive, ahead, difference, firm, furthest, host_link, largest_changes, moved
 
 CAMERA = 600., (320., 240.), .3
 GAPS = 1, 2, 3, 6, 10
@@ -108,7 +109,36 @@ class LinkTests(unittest.TestCase):
         np.testing.assert_allclose(whole.T @ whole, np.eye(32), atol=1e-12)
 
 
+class AheadTests(unittest.TestCase):
+    def test_the_end_of_a_slow_series_is_predicted(self):
+        P, rng = drive(20), np.random.default_rng(3)
+        slow, fast, camera = rng.normal(0, 1e-3, 120), rng.normal(0, 1e-3, 120), np.array([.4, -.2])
+        at, past = lambda n: (moved(P, .8**n*slow+.5**n*fast), .8**n*camera), []
+        for n in range(3):
+            (A, a), (B, b) = at(n), at(n+1)
+            past.append((B, b, np.r_[difference(A, B), b-a]))
+        X, more = ahead(past)
+        self.assertLess(furthest(X, P), .01*furthest(B, P))
+        np.testing.assert_allclose(more, 0, atol=.01*np.abs(b).max())
+
+    def test_moves_and_differences_are_opposites(self):
+        P, d = drive(10), np.random.default_rng(4).normal(0, .02, 60)
+        np.testing.assert_allclose(difference(P, moved(P, d)), d, atol=1e-12)
+
+
 class DriveTests(unittest.TestCase):
+    def test_looking_ahead_changes_the_speed_and_not_the_answer(self):
+        P = drive(40, turn=1.)
+        data, start, answers = patches(P, noise=.3, wrong=.3), shaken(P), []
+        for plain in (True, False):
+            with mock.patch('visual_slam.whole_drive.ahead', (lambda past: past[-1][:2]) if plain else ahead):
+                with WholeDrive(data, start, CAMERA, weights=Weights(enough=1e-5, rounds=40)) as whole:
+                    answers.append(whole.solve())
+        slow, quick = answers
+        self.assertLess(len(quick.notes), len(slow.notes))
+        self.assertLess(furthest(slow.path, quick.path), 1e-4)
+        self.assertAlmostEqual(slow.cost, quick.cost, places=3)
+
     def test_the_true_path_is_found_again(self):
         true = drive()
         start = shaken(true)

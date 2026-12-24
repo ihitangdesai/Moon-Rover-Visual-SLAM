@@ -25,6 +25,7 @@ STORED = 'own', 'gap', 'idx', 'pix', 'p0', 'v0'  # what is needed from DriveReco
 LEAST = 20  # patches that a keyframe needs for a link
 STEPS = 6  # of the solution of each patch
 TOGETHER = 8  # keyframes per job of a process
+LOOK_BACK = 3  # rounds that tell where the solution is heading
 
 # host: keyframe number. others: numbers of the keyframes that saw its patches. rest: their poses in the host's camera when
 # the link was made. A: how firmly, v: the pull, for moves of the others (turn, step, in their own axes) and the camera's
@@ -40,7 +41,7 @@ class Weights:
     loop: tuple = .05, .3  # m, degrees
     bend: float = 1.  # px, expected size of each of the camera's numbers
     enough: float = .02  # m, finished when no pose moves further
-    rounds: int = 8
+    rounds: int = 12
     miss: float = .3  # m, loops missed by more are dropped, once
 
 
@@ -281,11 +282,36 @@ class Links:
         return P, bent
 
 
+def difference(P, Q):
+    """The small moves (turn, step, in each pose's own axes) that lead from P to Q. The opposite of moved."""
+    M = np.linalg.inv(P) @ Q
+    return np.c_[Rotation.from_matrix(M[:, :3, :3]).as_rotvec(), M[:, :3, 3]].ravel()
+
+
 def moved(P, d):
     d, Q = d.reshape(-1, 6), P.copy()
     Q[:, :3, 3] += (P[:, :3, :3] @ d[:, 3:, None])[:, :, 0]
     Q[:, :3, :3] = P[:, :3, :3] @ Rotation.from_rotvec(d[:, :3]).as_matrix()
     return Q
+
+
+def furthest(P, Q):
+    """m, the largest move of a pose."""
+    return float(np.linalg.norm(Q[:, :3, 3]-P[:, :3, 3], axis=1).max())
+
+
+def ahead(past):
+    """Where the rounds are heading (Anderson acceleration). Each one alone covers only a part of the way that is left.
+
+    past: for the last rounds, where each one led (poses, camera's numbers) and how far that was, (n+1) x 6 values and the numbers.
+    """
+    Q, bent, last = past[-1]
+    count = 6*len(Q)
+    size = np.r_[np.tile([10.]*3+[1.]*3, len(Q)), np.full(len(bent), .1)]  # 1 m counts like .1 rad and 10 px
+    shorter = np.stack([last-far for *_, far in past[:-1]], 1)*size[:, None]
+    share = np.linalg.lstsq(shorter, last*size, rcond=1e-6)[0]
+    on = sum(s*np.r_[difference(P, Q), bent-b] for s, (P, b, _) in zip(share, past))
+    return moved(Q, -on[:count]), bent-on[count:]
 
 
 class WholeDrive:
@@ -344,22 +370,29 @@ class WholeDrive:
         steps = np.linalg.inv(self.driven[:-1]) @ self.driven[1:]
         known = [firm(j, j+1, M, w.chain, w.patch, K) for j, M in enumerate(steps)]+[firm(old, new, M, w.loop, w.patch, K) for new, old, M in loops]
         links, cost = self.measure(P, bent, bend, known)
-        before, notes = cost, []
+        before, notes, past = cost, [], []
         if loops:  # poses first: the loops pull the path together
             P, bent = links.relax(P, bent, prior, steps=8)
             links, cost = self.measure(P, bent, bend, known)
         for _ in range(w.rounds):
-            for damping in (0., 1e-2, 1., 1e2, 1e4):
-                Q, new = links.relax(P, bent, prior, steps=1 if damping else 3, damping=damping)
-                trial, after = self.measure(Q, new, bend, known)
+            Q, new = links.relax(P, bent, prior)
+            move, past = furthest(P, Q), past[-LOOK_BACK:]+[(Q, new, np.r_[difference(P, Q), new-bent])]
+            for damping in (None, 0., 1e-2, 1., 1e2, 1e4):  # where the rounds are heading, else the plain round, else shorter steps
+                if damping is None:
+                    if len(past) < 2:
+                        continue
+                    X, more = ahead(past)
+                else:
+                    X, more = links.relax(P, bent, prior, steps=1, damping=damping) if damping else (Q, new)
+                    past = past[-1:]
+                trial, after = self.measure(X, more, bend, known)
                 if after <= cost*(1+1e-9):
                     break
             else:
                 break
-            move = float(np.linalg.norm(Q[:, :3, 3]-P[:, :3, 3], axis=1).max())
             notes.append((cost, after, move))
-            self.say(f'cost {cost:.2f} -> {after:.2f}, furthest move {move:.4f} m')
-            P, bent, links, cost = Q, new, trial, after
+            self.say(f'cost {cost:.2f} -> {after:.2f}, furthest move of a plain round {move:.4f} m')
+            P, bent, links, cost = X, more, trial, after
             if move < w.enough:
                 break
         return P, bent, cost, before, notes

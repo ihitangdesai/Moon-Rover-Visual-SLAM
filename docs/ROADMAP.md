@@ -11,7 +11,7 @@ Accuracy first, real time last. Each step gets a plan with a pass mark before it
 | 3. Local map and refinement | **Done** (report) | Position improves, not only pixel error |
 | 4. Loop closure | **Done,** off by default. Moon_5 passed only on a second attempt (report) | A real revisit is recognised and the path corrected, with no false loop accepted |
 | 4b. Less drift | **Final test passed:** average error on unseen Moon_6 and Moon_7 87% lower, .165 to .022 m. Built in, off by default (report). Open, moved to step 4c: the missed loop on KITTI 00, and loop closure turns the new, better path slightly | Average error on the Moon at least 20% lower, confirmed on unseen routes, and the missed loop on KITTI 00 found |
-| 4c. Global bundle adjustment | To do, after 4b | The whole path and all 3D points are refined together after a loop. Kept only if the error drops, by marks set in its own plan |
+| 4c. Global bundle adjustment | In progress since 2026-12-24, in stages with fixed marks | The whole path and all 3D points are refined together after a loop. Kept only if the error drops, by marks set in its own plan |
 | 5. Relocalization | To do | Finds itself again after a forced loss |
 | 6. Integration | To do | One command runs the complete system |
 | 7. Final validation | To do | More Moon sequences, then KITTI 10 once |
