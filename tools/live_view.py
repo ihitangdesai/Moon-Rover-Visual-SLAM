@@ -44,7 +44,7 @@ def degrees(R):
 class LiveView:
     def __init__(self, vo, seen, name, first, last, size, focal, baseline, pitch=0., note='', root=LIVE, show=True):
         self.vo, self.seen, self.ok = vo, seen, True
-        self.turn, self.cells, self.pose, self.count, self.closed = to_screen(pitch), set(), np.eye(4), 0, 0
+        self.turn, self.cells, self.pose, self.count, self.closed, self.again = to_screen(pitch), set(), np.eye(4), 0, 0, 0
         self.worker = ThreadPoolExecutor(1, 'live-view')
         self.folder = Path(root)/f'{datetime.now():%Y%m%d_%H%M%S}_{name}_{os.getpid()}'
         meta = dict(name=name, first=first, last=last, size=size, focal=focal, baseline=baseline, pitch=pitch,
@@ -101,11 +101,20 @@ class LiveView:
 
     def corrections(self):
         """The corrected path and the loops, whenever another loop was closed. Copied here, because the run goes on."""
-        loops = getattr(self.vo, 'loops', None)
-        if not loops or len(loops.closed) == self.closed:
+        loops = getattr(self.vo, 'loops', None) or getattr(self.vo, 'whole', None)
+        if not loops or len(loops.closed) == self.closed or self.count < self.again:
             return None
         self.closed = len(loops.closed)
-        return dict(ids=list(loops.ids), poses=loops.path.tolist(), loops=loops.closed)
+        if not getattr(self.vo, 'loops', None):  # a drive weighed as a whole ends with its best path, so not every single loop is shown
+            self.again = self.count+len(loops.ids)//100
+        return dict(ids=list(loops.ids), poses=np.array(loops.path).tolist(), loops=loops.closed)
+
+    def finish(self, path):
+        """At the end of a drive weighed as a whole: the best path of all photos, {frame id: pose}."""
+        fix = dict(ids=[int(i) for i in path], poses=np.array(list(path.values())).tolist(), loops=self.vo.whole.closed)
+        if self.ok:
+            with self.safe():
+                self.worker.submit(lambda: self.log.write(json.dumps(dict(fix=fix))+'\n')).result()
 
     def start(self, frame_id, time_ns, images):
         """First row of a run that continues or skips earlier frames: where it starts, without a motion."""
@@ -261,8 +270,10 @@ class Session:
                 for r in map(json.loads, data.splitlines()):
                     if 'end' in r:
                         self.end = r['end']
-                    else:
+                    elif 'id' in r:
                         self.add(r)
+                    else:
+                        self.correct(r['fix'])
             return self
 
     def state(self):

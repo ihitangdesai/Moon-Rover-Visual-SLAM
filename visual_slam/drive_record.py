@@ -11,10 +11,9 @@ The window is only read, so its own path never changes. No keyframe is used befo
 """
 from copy import copy
 
-import cv2 as cv
 import numpy as np
 
-from visual_slam.relief import ALIKE, ALIKE_LATER, LATER, LEAST, MOST, NEXT, SCALE, enlarge, light
+from visual_slam.relief import LATER, LEAST, MOST, NEXT, SCALE, enlarge, grey, light
 from visual_slam.stereo_motion import refine
 
 FARTHER = (45, 65)  # keyframes after which far patches are looked for again, beyond those of the window
@@ -22,11 +21,19 @@ FEW, BEFORE = .25, 10  # first alarm: less than this part of the usual share is 
 JUMP, JUMP_M, TURN = .1, .05, 1.  # second alarm: change against the step before, as a part of its length and in metres, or in degrees
 SAMPLE, MORE, SEARCHES = 200, 1.25, 8  # patches tried first, how many times more a better start finds, searches per start at most
 CLOSE_M, CLOSE = .05, .3  # metres and degrees within which the path's own step stays as it is
+NEAR, WIDE = 1.5, 15.  # m, distance of the ground for which all lengths here and in whole_drive.py are meant
 
 
 def apart(A, B):
     """Metres and degrees between two motions."""
     return np.linalg.norm(A[:3, 3]-B[:3, 3]), np.degrees(np.arccos(np.clip((np.trace(A[:3, :3].T @ B[:3, :3])-1)/2, -1, 1)))
+
+
+def unit(distances):
+    """What a metre in the settings means on this drive. They hold for a rover and for a car. A small robot that sees the ground nearer than
+    NEAR gets lengths shorter in proportion. distances: of the ground in the key photos so far, m."""
+    middle = float(np.median(distances)) if len(distances) else NEAR
+    return min(1., middle/NEAR)*max(1., middle/WIDE)
 
 
 class DriveRecord:
@@ -39,12 +46,16 @@ class DriveRecord:
         self.views = {}  # (keyframe, keyframes later): numbers of the patches found there, and their pixels
         self.shares = []  # part of the patches found again after every step
         self.alarms, self.mended = [], {}  # steps looked at twice. Those with a better start: patches found before and now
-        self.held, self.photos = {}, {}  # patches that may be looked for again, their numbers, which are far; newest photos
+        self.held, self.photos = {}, {}  # patches that may be looked for again, their numbers, which are far, and the likeness they need; newest photos
+        self.ground = []  # m, distance of the ground in every keyframe: a quarter of what stereo sees is nearer
 
     def add(self, window, pair):
         """pair: the photos of the newest keyframe."""
         j = len(window.poses)-1
-        self.photos[j] = [cv.cvtColor(x, cv.COLOR_BGR2GRAY) if x.ndim == 3 else x for x in pair]
+        self.photos[j] = [grey(x) for x in pair]
+        seen = window.view.disparity[window.view.found]
+        if len(seen):
+            self.ground.append(self.camera[0]*self.camera[2]/max(float(np.percentile(seen, 75)), .1))
         if j >= window.window-1:
             self._settle(window, j-window.window+1)
         for gap in LATER:
@@ -53,7 +64,7 @@ class DriveRecord:
         for gap in FARTHER:
             if j >= gap:
                 newest = self.path[-1] @ np.linalg.inv(window.poses[len(self.path)-1]) @ window.poses[j]
-                self._keep(j-gap, gap, *self._look(j-gap, newest, window.view.large, ALIKE_LATER))
+                self._keep(j-gap, gap, *self._look(j-gap, newest, window.view.large, gap))
 
     def finish(self, window):
         """At the end of the drive: the newest steps, which will not change any more."""
@@ -77,10 +88,10 @@ class DriveRecord:
     def _large(self, b):
         return [enlarge(light(x)) for x in self.photos[b]]
 
-    def _look(self, h, pose, images, least):
-        """The patches held of keyframe h, in the photos taken at this pose."""
-        patches, numbers, _ = self.held[h]
-        return patches.find_pair(images, np.linalg.inv(pose) @ self.path[h], np.ones(len(numbers), bool), least)
+    def _look(self, h, pose, images, gap):
+        """The patches held of keyframe h, in the photos taken at this pose, gap keyframes later."""
+        patches, numbers, _, (near, later) = self.held[h]
+        return patches.find_pair(images, np.linalg.inv(pose) @ self.path[h], np.ones(len(numbers), bool), near if gap in NEXT else later)
 
     def _keep(self, h, gap, pixels, found):
         self.views[h, gap] = self.held[h][1][found].astype(np.int32), pixels[found].astype(np.float32)
@@ -103,7 +114,7 @@ class DriveRecord:
         patches = copy(k.patches)
         patches.keep(used)  # gives the copy arrays of its own
         self.own.append(k.seen[0][0][used].astype(np.float32))
-        self.held[a] = patches, np.arange(used.sum()), k.far[used]
+        self.held[a] = patches, np.arange(used.sum()), k.far[used], (k.least, k.least_later)
         self._keep(a, 1, pixels[used], found[used])
         for gap in NEXT[1:]:
             if gap in k.seen:
@@ -111,14 +122,14 @@ class DriveRecord:
         for gap in NEXT[1:]+LATER+FARTHER:  # older patches in b, seen across a mended step
             if b >= gap and any(s >= b-gap for s in self.mended):
                 large = large or self._large(b)
-                pixels, found = self._look(b-gap, self.path[b], large, ALIKE if gap in NEXT else ALIKE_LATER)
+                pixels, found = self._look(b-gap, self.path[b], large, gap)
                 if found.sum() > len(self.views[b-gap, gap][0]):
                     self._keep(b-gap, gap, pixels, found)
         old = b-max(NEXT)
         if old >= 0:  # only far patches are looked for later
-            patches, numbers, far = self.held[old]
+            patches, numbers, far, least = self.held[old]
             patches.keep(far)
-            self.held[old] = patches, numbers[far], far[far]
+            self.held[old] = patches, numbers[far], far[far], least
         self.held.pop(b-max(FARTHER), None)
         self.photos = {n: x for n, x in self.photos.items() if n > b}
 
@@ -128,7 +139,7 @@ class DriveRecord:
             return few
         before = np.linalg.inv(self.path[-2]) @ self.path[-1]
         off, turn = apart(before, step)
-        return turn > TURN or off > max(JUMP*np.linalg.norm(before[:3, 3]), JUMP_M)
+        return turn > TURN or off > max(JUMP*np.linalg.norm(before[:3, 3]), JUMP_M*unit(self.ground))
 
     def _better(self, k, large, step, seed):
         """Motion, pixels and found patches from a start that finds clearly more of them, or None."""
@@ -143,13 +154,13 @@ class DriveRecord:
         if n < LEAST or n <= MORE*had.sum():
             return None
         off, turn = apart(step, M)
-        return (step if off < CLOSE_M and turn < CLOSE else M), pixels, found
+        return (step if off < CLOSE_M*unit(self.ground) and turn < CLOSE else M), pixels, found
 
     def _climb(self, k, large, M, which):
         """Searches from motion M, computes the motion from what was found, and searches again while that finds more."""
         best = 0, M, None, None
         for _ in range(SEARCHES):
-            pixels, found = k.patches.find_pair(large, np.linalg.inv(M), which, ALIKE)
+            pixels, found = k.patches.find_pair(large, np.linalg.inv(M), which, k.least)
             if found.sum() <= best[0]:
                 break
             T, ok = refine(k.seen[0][0][found], pixels[found], M, *self.camera, scale=SCALE)

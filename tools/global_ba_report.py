@@ -4,6 +4,7 @@
   python -m tools.global_ba_report returns OUT    stage 2: loops with the one rule and with today's rules
   python -m tools.global_ba_report whole OUT LOOPS DRIVES    stage 3: the whole drive against the pose graph with the same loops
   python -m tools.global_ba_report camera OUT WHOLE          stage 4: the camera check. WHOLE: OUT of stage 3
+  python -m tools.global_ba_report keys OUT WHOLE [plain]    stage 5: key photos of the rule against today's. plain: without the camera check
 """
 import json
 import sys
@@ -12,8 +13,8 @@ from pathlib import Path
 import numpy as np
 
 from tools.find_returns import level, make_layer
-from tools.record_drives import BACK, PLANTED, RESULTS, USED, Route
-from tools.relief_run import SEEDS
+from tools.record_drives import BACK, PLANTED, RESULTS, RULE, USED, Route
+from tools.relief_run import SEEDS, STEP
 from visual_slam.drive_record import apart
 
 FALSE = .15  # m between a step and the true one
@@ -302,5 +303,55 @@ def report_camera(out, whole, seeds=SEEDS):
     print(f"Stage 4 {'PASSED' if all(marks.values()) else 'FAILED'}")
 
 
+# ---------- Stage 5 ----------
+
+KEYS = ROADS+('Moon_5',)+tuple(f'Moon_{k}_open' for k in range(1, 6))
+
+
+def at_photos(path, keys, motions, every):
+    """Poses of every so many photos of a drive, from the poses of its key photos. motions: from each photo to the key photo before it."""
+    before = np.searchsorted(keys, np.arange(len(motions)), 'right')-1
+    return (path[before] @ motions)[::every]
+
+
+def judge_keys(rows):
+    """rows: {route, with _open for no loops: [per seed: dict(today, rule: errors, false: loops)]}."""
+    marks = {f'{n} not worse': not any(worse([r['today'][k] for r in v], [r['rule'][k] for r in v]) for k in ('fit', 'laid')) for n, v in rows.items()}
+    marks['no false loop'] = not any(r['false'] for v in rows.values() for r in v)
+    return {k: bool(v) for k, v in marks.items()}
+
+
+def report_keys(out, whole, plain='', names=KEYS, seeds=SEEDS):
+    out, rows = Path(out), {}
+    parts = lambda n: (n.removesuffix('_open'), '_open' if n.endswith('_open') else '')
+    files = {(n, s): (Path(whole)/'whole'/f'{parts(n)[0]}_{s}{parts(n)[1]}.npz', out/'whole'/f'{parts(n)[0]}{RULE}_{s}{parts(n)[1]}.npz') for n in names for s in seeds}
+    missing = [str(f) for pair in files.values() for f in pair if not f.exists()]
+    if missing:
+        raise SystemExit(f'{len(missing)} results are missing: {", ".join(missing[:9])}')
+    best = lambda z: z['bent'] if z['used'] and not plain else z['path']
+    for name in names:
+        route, v = parts(name)[0], []
+        r, T = Route(route+RULE), Route(route).truth()
+        with np.load(r.picked) as z:
+            keys, motions = z['keys'], z['motions']
+        for seed in seeds:
+            with np.load(files[name, seed][0]) as a, np.load(files[name, seed][1]) as b:
+                rule = at_photos(best(b), keys, motions, 1 if r.road else STEP)
+                v.append(dict(seed=seed, today=errors(best(a), T, start(route)), rule=errors(rule, T, start(route)), false=0, loops=[int(a['loops']), int(b['loops'])],
+                              seconds=[float(a['seconds']), float(b['seconds'])], used=[bool(a['used']), bool(b['used'])], keys=[len(T), len(keys)]))
+            if not name.endswith('_open'):
+                with np.load(out/'loops'/f'one_{route}{RULE}_{seed}.npz') as z:
+                    v[-1]['false'] = int(false_loops(loop_errors(z['pairs'], z['motions'], r.truth()), route).sum())
+        rows[name] = v
+        text = lambda k: ' -> '.join(f"{np.mean([x[w][k] for x in v]):.4f}" for w in ('today', 'rule'))
+        print(f"{name:12} key photos {len(T)} -> {len(keys)} of {len(motions)} | after the fit {text('fit')} | from photo {start(route)} {text('laid')} | end {text('end')} | over {SHORT} photos {text('short')}"
+              f" | loops {[x['loops'] for x in v]}, false {[x['false'] for x in v]} | camera check used {[x['used'] for x in v]}", flush=True)
+    marks = judge_keys(rows)
+    (out/'report_keys.json').write_text(json.dumps(dict(passed=all(marks.values()), marks=marks, plain=bool(plain), drives=rows), indent=1))
+    for mark, good in marks.items():
+        print('ok  ' if good else 'FAIL', mark)
+    print(f"Stage 5 {'PASSED' if all(marks.values()) else 'FAILED'}")
+
+
 if __name__ == '__main__':
-    dict(steps=report_steps, returns=report_returns, whole=report_whole, camera=report_camera)[sys.argv[1]](*sys.argv[2:])
+    dict(steps=report_steps, returns=report_returns, whole=report_whole, camera=report_camera, keys=report_keys)[sys.argv[1]](*sys.argv[2:])

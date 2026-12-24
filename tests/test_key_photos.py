@@ -1,0 +1,118 @@
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
+import tempfile
+import unittest
+
+import numpy as np
+
+from tests import test_keyframe_vo as base, test_relief_vo
+from tests.test_loop_opposite import rover
+from tests.test_relief import CAMERA, DOWN, drive, photograph
+from visual_slam.drive_record import apart, unit
+from visual_slam.key_photos import Follower
+from visual_slam.keyframe_vo import LIMIT
+from visual_slam.loop_rule import OneRule
+from visual_slam.relief import ALIKE, likeness, prepare
+from visual_slam.whole_drive import Weights
+
+
+def ahead(metres, turn=0.):
+    """Pose after driving so far, and turning by so many degrees."""
+    P, a = np.eye(4), np.radians(turn)
+    P[:3, :3] = DOWN.T @ np.array([[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]]) @ DOWN
+    P[:3, 3] = DOWN.T @ [0, 0, metres]
+    return P
+
+
+class FollowerTests(unittest.TestCase):
+    def test_it_follows_the_ground_and_finds_less_and_less_of_it(self):
+        pair = [photograph(np.eye(4), right) for right in (False, True)]
+        follower, shares = Follower(CAMERA, prepare(*pair), pair[0]), []
+        motion, share = follower.look(*pair)
+        self.assertGreater(share, .95)  # standing still, no new key photo is ever needed
+        self.assertLess(max(apart(np.eye(4), motion)), 1e-3)
+        for metres, turn in ((.2, 1), (.4, 3), (.7, 5), (1.1, 6)):
+            true = ahead(metres, turn)
+            motion, share = follower.look(*(photograph(true, right) for right in (False, True)))
+            off = apart(true, motion)
+            self.assertLess(off[0], .006)
+            self.assertLess(off[1], .06)
+            shares.append(share)
+        self.assertEqual(shares, sorted(shares, reverse=True))
+        self.assertGreater(shares[0], .6)
+        self.assertLess(shares[-1], .5)
+
+    def test_without_light_every_photo_is_left_to_asift(self):
+        pair = drive()[1][0]
+        dark = np.zeros_like(pair[0])
+        self.assertEqual(Follower(CAMERA, prepare(dark, dark), dark).look(*pair)[1], 0)
+        follower = Follower(CAMERA, prepare(*pair), pair[0])
+        self.assertLess(follower.look(dark, dark)[1], .05)
+
+
+@lru_cache(1)
+def slow_drive(count=17):
+    """True poses and photo pairs, .2 m apart, with a stop in the middle."""
+    way = np.r_[np.arange(8), 7, 7, np.arange(8, count-2)]*.2
+    poses = [ahead(s, 6*np.sin(s)) for s in way]
+    with ThreadPoolExecutor(4) as pool:
+        photos = list(pool.map(lambda job: photograph(*job), [(P, right) for P in poses for right in (False, True)]))
+    return poses, list(zip(photos[::2], photos[1::2]))
+
+
+class PipelineTests(unittest.TestCase):
+    setUp, moon, stored = base.KeyframeVOTests.setUp, test_relief_vo.ReliefVOTests.moon, test_relief_vo.ReliefVOTests.stored
+
+    def test_the_rule_picks_keyframes_and_the_photos_between_are_followed(self):
+        true, photos = slow_drive()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        make = lambda **kw: self.moon(every=1, relief=True, choose=True, whole=dict(start=rover(0, 0, 0), folder=folder.name), **kw)
+        vo, total, given, state = make(), np.eye(4), [], None
+        for k, pair in enumerate(photos):
+            e = vo.push(k, k, *pair)
+            total = total if e.increment is None else total @ e.increment
+            np.testing.assert_allclose(total, e.pose, atol=1e-12)
+            given.append(e)
+            if state is None and k > 8 and vo.frames[-1] is vo.previous:
+                state, at = self.stored(vo.state()), k
+        keys = [e.frame_id for e in given if e.method != 'Ground patches']
+        self.assertTrue(4 <= len(keys) <= 8, keys)
+        self.assertFalse({8, 9} & set(keys))  # standing still
+        self.assertLess(max(np.linalg.norm(e.pose[:3, 3]-P[:3, 3]) for e, P in zip(given, true)), .02)
+        only = self.moon(every=1, relief=True)  # the same as if there were no other photos
+        for k in keys:
+            np.testing.assert_allclose(only.push(k, k, *photos[k]).pose, given[k].pose, atol=1e-9)
+        got = vo.finish()
+        self.assertEqual(list(got), list(range(len(photos))))
+        again = make()
+        again.restore(state, [(i, i, *photos[i]) for i in state['ids']])
+        for k in range(at+1, len(photos)):
+            np.testing.assert_allclose(again.push(k, k, *photos[k]).pose, given[k].pose, atol=1e-9)
+        for a, b in zip(got.values(), again.finish().values()):
+            np.testing.assert_allclose(a, b, atol=1e-9)
+        with self.assertRaises(ValueError):
+            self.moon(every=2, relief=True, choose=True)
+        self.assertEqual(vo.core.adaptive_params.params[LIMIT], 30000)  # a car drives further between two such keyframes than the usual limit allows
+
+
+class SizeTests(unittest.TestCase):
+    """What the program learns from the drive itself instead of a setting per dataset."""
+
+    def test_a_noisy_camera_lowers_the_least_likeness(self):
+        self.assertEqual(likeness(np.full(9, .98)), ALIKE)
+        self.assertAlmostEqual(likeness(np.full(9, .94)), .91)
+        self.assertEqual(likeness(np.zeros(0)), ALIKE)
+
+    def test_lengths_shrink_with_a_small_robot(self):
+        self.assertEqual([unit(x) for x in ([8.2], [1.8], [])], [1, 1, 1])  # a car, a Moon rover, nothing seen yet
+        self.assertAlmostEqual(unit([.6, .5, .7]), .4)
+        self.assertAlmostEqual(unit([30.]), 2)
+        self.assertEqual(Weights().sized(1), Weights())
+        self.assertEqual(Weights().sized(.4).chain, (.05*.4, .3))
+        small = OneRule().sized(.5)
+        self.assertEqual((small.test, small.spread, small.turned, small.later), ((2., 4., 6.), 5., OneRule().turned, OneRule().later))
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from tools.moon_lab import CAMERAS, PHOTOS, TRUE, Message, Recording, photo, truth
+from tools.moon_lab import CAMERAS, MARKER, MOUNT, PHOTOS, TRUE, Message, Recording, camera_on_rover, camera_poses, joined, photo, truth
 
 
 class Writer:
@@ -80,6 +80,25 @@ class MoonLabTests(unittest.TestCase):
         times, poses = truth(self.bag)
         self.assertEqual(times.tolist(), self.times[:2])
         np.testing.assert_array_equal(poses, [[0, 2, 3, 0, 0, 0, 1], [1, 2, 3, 0, 0, 0, 1]])
+
+    def test_the_camera_looks_down_from_the_height_of_a_small_rover(self):
+        P = camera_on_rover()
+        right, down, forward = P[:3, :3].T
+        self.assertAlmostEqual(np.degrees(np.arcsin(forward[2])), 27.9, delta=.1)  # the world's z axis points down
+        self.assertGreater(forward[0], .8)
+        self.assertGreater(right[1], .999)
+        self.assertAlmostEqual(-P[2, 3], .47, delta=.01)
+
+    def test_true_poses_between_two_measurements(self):
+        between = [self.times[0], (self.times[0]+self.times[1])//2, self.times[1], self.times[2]]
+        P, known = camera_poses(*truth(self.bag), between, .1)
+        self.assertEqual(known.tolist(), [True, True, True, False])
+        base = joined(*MARKER, *MOUNT)
+        np.testing.assert_allclose(base[:3, :3] @ [0, 0, 1], [0, 0, 1], atol=.03)  # the marker sits on the camera and looks the same way
+        np.testing.assert_allclose(base[:3, 3], [.06, -.035, .005], atol=.002)  # the left camera is 6 cm beside it
+        np.testing.assert_allclose(P[:3, :3, :3], np.tile(base[:3, :3], (3, 1, 1)), atol=1e-9)
+        np.testing.assert_allclose(P[:3, :3, 3]-base[:3, 3], [[0, 2, 3], [.5, 2, 3], [1, 2, 3]], atol=1e-6)
+        self.assertFalse(camera_poses(*truth(self.bag), between, .05)[1].any())  # the measurements are too far apart
 
     def test_broken_messages_are_refused(self):
         good = image(5, self.photos[0, 0])

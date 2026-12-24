@@ -40,6 +40,64 @@ class RouteTests(unittest.TestCase):
                 self.assertEqual(r.motion(4), root/'own/Back_0/000004.npz')
 
 
+class PickedPhotoTests(unittest.TestCase):
+    """A drive whose key photos the rule picks among all photos."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = root = Path(tmp.name)
+        rng = np.random.default_rng(3)
+        ground = cv.GaussianBlur(rng.uniform(0, 255, (400, 1600)).astype(np.float32), (0, 0), 1.2)
+        ground = cv.normalize(ground, None, 0, 255, cv.NORM_MINMAX).astype(np.uint8)
+        for n in range(24):  # a flat wall almost 5 m away. The camera moves 40 px to the right per photo, and stands still for a while
+            x = 40*min(n, max(12, n-6))
+            for side, off in (('image0', 0), ('image1', 38)):  # px between the two cameras of a pair
+                (root/'lusnar/Moon_2'/side/'color').mkdir(parents=True, exist_ok=True)
+                cv.imwrite(str(root/'lusnar/Moon_2'/side/'color'/f'{1000+n}.png'), ground[:, 100+x+off:100+x+off+640])
+        for patch in (mock.patch.multiple(record_drives, RESULTS=root, LUSNAR=root/'lusnar', EARLIER=root/'earlier', PICKED=root/'picked', KEEP=7),
+                      mock.patch('tools.relief_run.LUSNAR', root/'lusnar')):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.camera = 610.17784, (319.5, 199.5), .31
+
+    def picked(self):
+        r = Route('Moon_2_rule')
+        r.camera = self.camera
+        return r
+
+    def test_the_rule_picks_among_all_photos_and_goes_on_after_a_stop(self):
+        whole = Route.photo
+        with mock.patch.object(record_drives, 'Route', lambda name: self.picked()), mock.patch('builtins.print'):
+            with mock.patch.object(Route, 'photo', lambda r, k: 1/0 if k == 17 else whole(r, k)), self.assertRaises(ZeroDivisionError):
+                record_drives.choose('Moon_2_rule')
+            record_drives.choose('Moon_2_rule')
+        with np.load(self.root/'picked/Moon_2_rule.npz') as z:
+            keys, motions, shares = z['keys'].tolist(), z['motions'], z['shares']
+        self.assertEqual((keys[0], len(motions), len(shares)), (0, 24, 24))
+        self.assertEqual(len(keys), 2)  # the second when half of the first one is out of sight
+        self.assertFalse(set(range(13, 19)) & set(keys))  # standing still
+        key = [max(k for k in keys if k <= n) for n in range(24)]
+        x = [40*min(n, max(12, n-6)) for n in range(24)]
+        for n in range(24):
+            self.assertAlmostEqual(motions[n][0, 3], (x[n]-x[key[n]])*.31/38, delta=.001)
+        r = Route('Moon_2_rule')
+        self.assertEqual((r.count, r.times), (len(keys), [1000+n for n in keys]))
+        np.testing.assert_array_equal(r.photo(1)[0], cv.imread(str(self.root/f'lusnar/Moon_2/image0/color/{1000+keys[1]}.png'), 0))
+
+    def test_what_is_known_from_earlier_studies_is_used_again(self):
+        (self.root/'picked').mkdir()
+        np.savez(self.root/'picked/Moon_2_rule.npz', keys=[0, 3, 5, 10, 14, 19], enough=record_drives.ENOUGH)
+        r = Route('Moon_2_rule')
+        with mock.patch('tools.drift_arms.features', lambda folder, name, k: Path(f'known/{name}/{k}')):
+            self.assertEqual([str(r.features(k)) for k in (2, 3)], ['known/Moon_2/1', 'known/Moon_2/2'])
+        self.assertEqual(r.features(1), self.root/'picked/features/Moon_2/000003.npz')
+        self.assertEqual(r.motion(5), self.root/'picked/motions/Moon_2/000014_000019.npz')
+        np.savez(self.root/'picked/Moon_2_rule.npz', keys=[0, 3], enough=.9)
+        with self.assertRaises(SystemExit):
+            Route('Moon_2_rule')
+
+
 class BentPhotoTests(unittest.TestCase):
     def test_sizes(self):
         q = np.array([[511.5, 511.5], [1023., 511.5], [511.5, 0.]])

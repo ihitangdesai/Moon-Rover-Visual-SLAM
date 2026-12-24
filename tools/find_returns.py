@@ -18,7 +18,7 @@ import numpy as np
 
 from tools.loop_kitti import LEVEL
 from tools.lunar_score import published_mount
-from tools.record_drives import RESULTS, Route
+from tools.record_drives import LAB, RESULTS, Route
 from visual_slam.drift import LUNAR, DriftModel
 from visual_slam.loop_layer import LoopLayer, Rules
 from visual_slam.loop_rule import OneRuleLayer
@@ -76,13 +76,16 @@ def ground(out, r, seed):
 
 def level(r, path):
     """The path in a world whose z axis is vertical, as the loop layer needs it."""
+    if r.route == LAB:
+        from tools.moon_lab import camera_on_rover
+        return camera_on_rover() @ path
     return (LEVEL if r.road else published_mount()) @ path
 
 
 def make_layer(rule, r, measure, size):
     """size: width, height. The drift model of today spreads corrections along the path for both rules."""
     if r.road:
-        model = json.loads((RESULTS/'loop_closure_v1/stage3a/drift.json').read_text())[r.name[-2:]]['model']
+        model = json.loads((RESULTS/'loop_closure_v1/stage3a/drift.json').read_text())[r.route[-2:]]['model']
         drift, today = DriftModel(**{k: tuple(v) if isinstance(v, list) else v for k, v in model.items()}), Rules(cap=np.inf, tile=np.inf, driven=100.)
     else:
         drift, today = LUNAR, Rules()

@@ -4,10 +4,11 @@ Each new keyframe is also matched with one a few metres back, where the path its
 answers are wrong in the same way, the ground repeats, and the smallest such mistake is the repeat distance. A loop must
 then lie within a quarter of it from where the path expects it. Otherwise only the way driven limits a loop.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
+from visual_slam.drive_record import FARTHER
 from visual_slam.loop_layer import LoopLayer, Rules
 
 
@@ -15,13 +16,18 @@ from visual_slam.loop_layer import LoopLayer, Rules
 class OneRule(Rules):
     cap: float = np.inf  # the two fixed limits of today's rule are off
     tile: float = np.inf
-    driven: float = 100.
+    driven: float = 0.
+    later: int = max(FARTHER)  # keyframes between the two visits. Until then the patches themselves hold the path together
     way: float = .02  # a match may lie this share of the way driven since the old keyframe from the predicted position
     part: float = .25  # and this share of the repeat distance
     spread: float = 10.  # m along the old path between two tries, or the limit above if that is smaller
     test: tuple = (4., 8., 12.)  # m back to the keyframe that the matcher is tested with, one after the other
     wrong: float = .5  # m off, and
     wrong_share: float = .25  # of the distance between the two keyframes: an answer further off is a mistake
+
+    def sized(self, unit):
+        """The same rules for a drive on which a metre means this much. See drive_record.unit."""
+        return self if unit == 1 else replace(self, spread=self.spread*unit, test=tuple(x*unit for x in self.test), wrong=self.wrong*unit, apart=self.apart*unit)
 
 
 class OneRuleLayer(LoopLayer):
@@ -38,7 +44,9 @@ class OneRuleLayer(LoopLayer):
 
     def limits(self, worst):
         s = self.driven()
-        return np.minimum(self.rules.way*(s[-1]-s), self.rules.part*self.repeat)
+        far = np.minimum(self.rules.way*(s[-1]-s), self.rules.part*self.repeat)
+        far[max(len(s)-self.rules.later, 0):] = 0
+        return far
 
     def _pick(self, found, limits):
         """Places apart from each other. The five best are mostly neighbours, all wrong if the first one is."""

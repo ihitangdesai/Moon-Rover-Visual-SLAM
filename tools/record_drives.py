@@ -2,12 +2,14 @@
 
   python -m tools.record_drives OUT KITTI_06 SEED [live]      the same command goes on after an interruption
   python -m tools.record_drives features Moon_2_lens FIRST LAST   ASIFT's features and stereo matches of bent photos
-  python -m tools.record_drives motions Back_0 FIRST LAST     ASIFT's motions, from saved features. Only for the two kinds below
+  python -m tools.record_drives motions Back_0 FIRST LAST     ASIFT's motions, from saved features. Only for the kinds below
+  python -m tools.record_drives choose KITTI_06_rule          the key photos that the rule of key_photos.py picks among all photos
 
 Back_0 to Back_5 are the drives of the loop closure study, stage 1b: 200 m out over every fifth photo of a Moon route, and
 back over other photos. Moon_2_turned and Moon_2_lens are Moon_2 seen by a camera that differs from its calibration file:
 the right camera turned by .1 degree, or both lenses bent by 2 px at the edge of the photo. For all others ASIFT's motions
-come from the earlier studies. No true path is opened. Writes OUT/drives/KITTI_06_SEED.npz: the pose of every key photo as
+come from the earlier studies. KITTI_06_rule is KITTI_06 with the key photos of the rule, and Lab_rule the practice drive in
+the Moon laboratory. No true path is opened. Writes OUT/drives/KITTI_06_SEED.npz: the pose of every key photo as
 given on arrival (given) and at the end (final), the path with false steps mended (path), and where all patches were seen
 (see DriveRecord.arrays).
 """
@@ -25,6 +27,7 @@ import numpy as np
 from tools import relief_run
 from tools.live_view import LUSNAR
 from visual_slam.drive_record import DriveRecord
+from visual_slam.key_photos import ENOUGH, Follower
 from visual_slam.relief import ReliefWindow, prepare
 
 RESULTS = Path('/mnt/e/LuSNAR_results')
@@ -34,8 +37,12 @@ BACK = tuple(f'Back_{k}' for k in range(6))
 PLANTED = 'turned', 'lens'
 WRONG = tuple(f'Moon_{k}_{kind}' for k in (2, 5) for kind in PLANTED)
 TURNED, EDGE = .1, 2.  # degrees, px
+RULE, LAB = '_rule', 'Lab'
+CHOSEN = tuple(n+RULE for n in USED+(LAB,))
+PICKED = RESULTS/'global_ba_v1/stage5/picked'  # key photos of the rule, with their features and motions
+LAB_BAG, LAB_INDEX = Path('/mnt/e/LunaPolaris/sequence_01/sequence_01.db3'), RESULTS/'global_ba_v1/stage5/moon_lab/index.npz'
 KEEP = 400  # key photos between two saved states
-DECIDE = ('visual_slam/drive_record.py', 'visual_slam/relief.py', 'visual_slam/stereo_motion.py', 'visual_slam/window.py',
+DECIDE = ('visual_slam/drive_record.py', 'visual_slam/key_photos.py', 'visual_slam/relief.py', 'visual_slam/stereo_motion.py', 'visual_slam/window.py',
           'tools/kitti_dataset.py', 'tools/lunar_run.py', 'tools/record_drives.py', 'tools/relief_run.py')
 
 
@@ -72,9 +79,10 @@ class Route(relief_run.Route):
     """Key photos of a used route, and ASIFT's motions between them."""
 
     def __init__(self, name):
-        if name not in USED+BACK+WRONG:
+        if name not in USED+BACK+WRONG+CHOSEN:
             raise SystemExit(f'{name} may not be opened')
-        self.photos = self.bent = None
+        self.photos = self.bent = self.keys = None
+        self.route = name
         if name in WRONG:
             self.route, _, kind = name.rpartition('_')
             self.open(self.route)
@@ -84,6 +92,8 @@ class Route(relief_run.Route):
             plan = json.loads((RESULTS/'loop_closure_v1/stage1b/drives.json').read_text())[int(name[-1])]
             self.open(plan['route'])
             self.turn_back(name, plan)
+        elif name in CHOSEN:
+            self.open_all(name)
         else:
             self.open(name)
 
@@ -95,13 +105,50 @@ class Route(relief_run.Route):
         self.count = len(self.files)
         self.times = list(range(self.count))  # the way back shows photos in the other order
 
+    def open_all(self, name):
+        """Every photo of the recording. pick() then leaves the key photos of the rule."""
+        self.route = name.removesuffix(RULE)
+        if self.route == LAB:
+            from tools.moon_lab import Recording
+            self.lab = Recording(LAB_BAG, LAB_INDEX)
+            self.road, self.camera, self.times = False, self.lab.camera, self.lab.times.tolist()
+            f, (cx, cy), wide = self.camera
+            self.cameras = [dict(C=np.array([1000*x, 0, 0]), A=np.array([0., 0, 1]), H=np.array([f, 0, cx]), V=np.array([0, f, cy])) for x in (0., wide)]  # in mm
+        else:
+            self.open(self.route)
+            if not self.road:
+                root = LUSNAR/self.route
+                names = sorted(p.name for p in (root/'image0/color').glob('*.png'))
+                self.files = [tuple(root/k/'color'/n for k in ('image0', 'image1')) for n in names]
+                self.times = [int(n[:-4]) for n in names]
+        self.name, self.count = name, len(self.times)
+        if self.picked.exists():
+            with np.load(self.picked) as z:
+                if float(z['enough']) != ENOUGH:
+                    raise SystemExit(f'{self.picked} was made with another limit')
+                self.pick(z['keys'].tolist())
+
+    @property
+    def picked(self):
+        return PICKED/f'{self.name}.npz'
+
+    def pick(self, keys):
+        self.keys, self.count, self.times = keys, len(keys), [self.times[n] for n in keys]
+
     def photo(self, k):
-        pair = super().photo(k)
+        if self.keys is not None:
+            k = self.keys[k]
+        pair = self.lab.photos(k) if self.route == LAB else super().photo(k)
         if self.bent:
             pair = [cv.remap(x, at, None, cv.INTER_LANCZOS4, borderMode=cv.BORDER_REPLICATE) for x, at in zip(pair, self.bent)]
         return pair
 
     def features(self, k):
+        if self.keys is not None:
+            n = self.keys[k]
+            if self.route != LAB and (self.road or n % relief_run.STEP == 0):  # known from the drives over every photo, or every fifth
+                return Route(self.route).features(n if self.road else n//relief_run.STEP)
+            return PICKED/'features'/self.route/f'{n:06}.npz'
         if self.bent:
             return BENT/self.name/f'{k:06}.npz'
         if self.photos:
@@ -112,11 +159,15 @@ class Route(relief_run.Route):
         return super().features(k)
 
     def motion(self, k):
+        if self.keys is not None:
+            return PICKED/'motions'/self.route/f'{self.keys[k-1]:06}_{self.keys[k]:06}.npz'
         if self.photos and k < self.out:  # between the same two photos as in a drive over the whole route
             return EARLIER/self.route/f'{self.photos[k]//relief_run.STEP:06}.npz'
         return (OWN if self.photos or self.bent or self.name == 'KITTI_00' else EARLIER)/self.name/f'{k:06}.npz'
 
     def truth(self):
+        if self.keys is not None:
+            return self.truth_all()[self.keys]
         if self.photos:
             from tools.recordings import photo_poses
             return photo_poses(self.route)[self.photos]
@@ -125,12 +176,22 @@ class Route(relief_run.Route):
         return super().truth()
 
 
+    def truth_all(self):
+        """True poses of all photos, also of those between the key photos of the rule."""
+        if self.road:
+            return Route(self.route).truth()
+        if self.route == LAB:
+            raise SystemExit('The laboratory drive is scored with its marker')
+        from tools.recordings import photo_poses
+        return photo_poses(self.route)
+
+
 def features(name, first, last):
-    """ASIFT's features and stereo matches, five seeds, of bent photos. The other drives have theirs from earlier studies."""
+    """ASIFT's features and stereo matches, five seeds, of bent photos and of key photos that the rule picked. The others are from earlier studies."""
     from tools.loop_features import SEEDS, estimator, save
     from tools.stream_replay import quiet
     r = Route(name)
-    if not r.bent:
+    if not r.bent and r.keys is None:
         raise SystemExit(f'{name} has its features already')
     cv.setNumThreads(1)
     core = estimator(2, r.cameras).core
@@ -141,6 +202,51 @@ def features(name, first, last):
             save(r.features(k), found, {s: quiet(core.stereo, found, s) for s in SEEDS})
     core.close()
     print('done', name, first, last)
+
+
+def choose(name):
+    """Goes through every photo, as KeyframeStereoVO does with choose=True. ASIFT has no part in it, so all seeds share the result."""
+    r = Route(name)
+    if r.keys is not None:
+        print('already complete', name)
+        return
+    if name not in CHOSEN:
+        raise SystemExit(f'{name} has its key photos already')
+    cv.setNumThreads(1)
+    made, state, began = code(), r.picked.with_suffix('.pkl'), time.time()
+    r.picked.parent.mkdir(parents=True, exist_ok=True)
+    keys, motions, shares, step, seconds = [0], [np.eye(4)], [1.], None, []
+    if state.exists():
+        with state.open('rb') as f:
+            before, keys, motions, shares, step, last, seconds = pickle.load(f)
+        if before != made:
+            raise SystemExit(f'{state} was made by other code. Remove it to start again')
+    pair = r.photo(keys[-1])
+    follower = Follower(r.camera, prepare(*pair), pair[0], step)
+    if state.exists():
+        follower.motion, follower.step = last
+    for n in range(len(motions), r.count):
+        pair, start = r.photo(n), time.perf_counter()
+        motion, share = follower.look(*pair)
+        if share < ENOUGH:
+            step = follower.step
+            follower = Follower(r.camera, prepare(*pair), pair[0], step)
+            keys.append(n)
+            motion = np.eye(4)
+        seconds.append(time.perf_counter()-start)
+        motions.append(motion)
+        shares.append(share)
+        if n % KEEP == 0:
+            new = state.with_suffix('.tmp')
+            with new.open('wb') as f:
+                pickle.dump((made, keys, motions, shares, step, (follower.motion, follower.step), seconds), f, protocol=5)
+            new.replace(state)
+            print(name, n, 'photos,', len(keys), f'key photos, {time.time()-began:.0f} s', flush=True)
+    new = r.picked.with_suffix('.tmp.npz')
+    np.savez(new, keys=keys, motions=np.array(motions), shares=np.array(shares), seconds=np.array(seconds), enough=ENOUGH, code=made)
+    new.replace(r.picked)
+    state.unlink(missing_ok=True)
+    print('done', name, len(keys), 'key photos of', r.count)
 
 
 def drive(r, file, seed, live=''):
@@ -209,8 +315,10 @@ def main(out, name, seed, live=''):
 if __name__ == '__main__':
     if sys.argv[1] == 'motions':
         route = Route(sys.argv[2])
-        relief_run.find_motions(route, max(int(sys.argv[3]), route.out if route.photos else 1), sys.argv[4])
+        relief_run.find_motions(route, max(int(sys.argv[3]), route.out if route.photos else 1), sys.argv[4], choose=bool(route.keys))
     elif sys.argv[1] == 'features':
         features(*sys.argv[2:])
+    elif sys.argv[1] == 'choose':
+        choose(sys.argv[2])
     else:
         main(*sys.argv[1:])

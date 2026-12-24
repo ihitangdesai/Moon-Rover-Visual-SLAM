@@ -3,7 +3,8 @@ import unittest
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from tools.global_ba_report import errors, false_loops, false_steps, filled, found_again, judge_camera, judge_returns, judge_steps, judge_whole, loop_errors, places, turned, worse
+from tools.global_ba_report import (
+    at_photos, errors, false_loops, false_steps, filled, found_again, judge_camera, judge_keys, judge_returns, judge_steps, judge_whole, loop_errors, places, turned, worse)
 
 
 def path(count=60, seed=0):
@@ -146,6 +147,24 @@ class CameraTests(unittest.TestCase):
         for name, row in dict(KITTI_00=(1., 1.2, True), KITTI_05=(1., 1.1, True), Back_0=(.02, .02, True), Moon_2_open=(.03, .03, True), Moon_5_lens_open=(3., .08, True)).items():
             self.assertFalse(all(judge_camera(self.rows(**{name: row})).values()), name)
         self.assertNotIn('Moon_2_lens_open left alone', judge_camera(self.rows()))
+
+
+class KeyTests(unittest.TestCase):
+    """Stage 5: key photos of the rule against today's."""
+
+    def test_every_photo_gets_its_pose_from_the_key_photo_before_it(self):
+        T, keys = path(23), np.array([0, 4, 5, 13])
+        before = [max(k for k in keys if k <= n) for n in range(23)]
+        motions = np.linalg.inv(T[before]) @ T
+        np.testing.assert_allclose(at_photos(T[keys], keys, motions, 1), T, atol=1e-12)
+        np.testing.assert_allclose(at_photos(T[keys], keys, motions, 5), T[::5], atol=1e-12)
+
+    def test_marks(self):
+        row = lambda today, rule, false=0: dict(today=dict(fit=today, laid=2*today), rule=dict(fit=rule, laid=2*rule), false=false)
+        same = [row(1+.01*k, 1.01+.01*k) for k in range(5)]
+        self.assertTrue(all(judge_keys({'KITTI_06': same}).values()))
+        self.assertFalse(judge_keys({'KITTI_06': [row(1+.01*k, 1.1+.01*k) for k in range(5)]})['KITTI_06 not worse'])
+        self.assertFalse(judge_keys({'KITTI_06': same[:4]+[row(1, 1, 1)]})['no false loop'])
 
 
 if __name__ == '__main__':

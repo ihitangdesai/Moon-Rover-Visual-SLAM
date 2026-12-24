@@ -5,6 +5,7 @@
   python -m tools.live_run Moon_1 0 200 map          with the local map of five keyframes
   python -m tools.live_run Moon_5 0 1598 loops       with loop closure on top of the local map, Moon routes only
   python -m tools.live_run Moon_1 0 200 relief       with patches of ground in the local map. relief_loops: with loop closure too
+  python -m tools.live_run Moon_5 0 1598 whole       relief, own loops, and at the end the whole drive weighed at once. Roads too
   python -m tools.live_run Moon_1 0 200 baseline     the earlier frame-to-frame version, default for KITTI
 
 Saves nothing but the live recording. Never opens a true path. KITTI 10 is held out and refused.
@@ -28,20 +29,23 @@ from visual_slam.streaming import StreamingStereoVO
 def main(name, first, last, method=None):
     # The 3D check drops points that move over 2 m, which at KITTI speed is every match across several frames.
     method = method or ('baseline' if name.startswith('KITTI_') else 'keyframe')
-    first, last, Pipeline = int(first), int(last), dict(
-        keyframe=KeyframeStereoVO, map=partial(KeyframeStereoVO, window=5), loops=None, relief_loops=None, baseline=StreamingStereoVO,
-        relief=partial(KeyframeStereoVO, window=5, relief=True, every=1 if name.startswith('KITTI_') else 5))[method]
-    if method.endswith('loops'):
-        if name.startswith('KITTI_'):
+    road = name.startswith('KITTI_')
+    relief = partial(KeyframeStereoVO, window=5, relief=True, every=1 if road else 5)
+    first, last, Pipeline = int(first), int(last), dict(keyframe=KeyframeStereoVO, map=partial(KeyframeStereoVO, window=5), loops=None, relief_loops=None,
+                                                        whole=None, baseline=StreamingStereoVO, relief=relief)[method]
+    if Pipeline is None:
+        if road and method != 'whole':
             raise SystemExit('Loops use the drift numbers of the Moon routes')
+        from tools.loop_kitti import LEVEL
         from tools.lunar_score import published_mount
         from visual_slam.drift import LUNAR
         # About 8 MB per keyframe, too much for /tmp, which is in memory. Removed at the end, also when the run is stopped.
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
         LIVE.mkdir(parents=True, exist_ok=True)
         keep = TemporaryDirectory(prefix='keyframes_', dir=LIVE)
-        Pipeline = partial(KeyframeStereoVO, window=5, relief=method == 'relief_loops', loops=dict(drift=LUNAR, start=published_mount(), folder=keep.name))
-    if name.startswith('KITTI_'):
+        Pipeline = (partial(relief, whole=dict(start=LEVEL if road else published_mount(), folder=keep.name, workers=4, temporary='/dev/shm')) if method == 'whole' else
+                    partial(KeyframeStereoVO, window=5, relief=method == 'relief_loops', loops=dict(drift=LUNAR, start=published_mount(), folder=keep.name)))
+    if road:
         if name[6:] == '10':
             raise SystemExit('KITTI 10 is held out')
         d = KittiDataset(KITTI, name[6:])
@@ -50,7 +54,7 @@ def main(name, first, last, method=None):
         frames = [(f.timestamp_ns, (f.left, f.right)) for f in map(d.frame, range(first, last+1))]
     else:
         root = LUSNAR/name
-        cameras, pitch, focal, baseline = CENTRED if method.startswith('relief') else (LEFT, RIGHT), 20., 610.17784, .31
+        cameras, pitch, focal, baseline = CENTRED if method.startswith('relief') or method == 'whole' else (LEFT, RIGHT), 20., 610.17784, .31
         names = sorted(p.name for p in (root/'image0/color').glob('*.png'))[first:last+1]
         frames = [(int(n[:-4]), [root/k/'color'/n for k in ('image0', 'image1')]) for n in names]
     if len(frames) != last-first+1:
@@ -66,6 +70,9 @@ def main(name, first, last, method=None):
         e = quiet(vo.push, i, stamp, *images)
         live.frame(e, images)
         print(f'\r{name} frame {i}: {e.state}, {e.latency_s:.2f} s', end='', flush=True)
+    if method == 'whole':
+        print('\nWeighing the whole drive')
+        live.finish(vo.finish())
     live.close()
     vo.close()
     print(f'\nSaved to {live.folder}')

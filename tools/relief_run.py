@@ -122,7 +122,8 @@ def motions(out, name, first, last):
     find_motions(Route(out, name), first, last)
 
 
-def find_motions(r, first, last):
+def find_motions(r, first, last, choose=False):
+    """choose: the rule of key_photos.py picked the key photos."""
     made, todo = code(), []
     for k in range(max(int(first), 1), min(int(last), r.count-1)+1):
         if r.motion(k).exists():
@@ -133,7 +134,7 @@ def find_motions(r, first, last):
     for k in todo:
         r.motion(k).parent.mkdir(parents=True, exist_ok=True)
     cv.setNumThreads(1)
-    vo = estimator(2, r.cameras, every=1)
+    vo = estimator(2, r.cameras, every=1, **(dict(relief=True, choose=True) if choose else {}))
     core, blank = vo.core, [np.broadcast_to(np.uint8(0), r.photo(0)[0].shape)]*2
 
     @lru_cache(2)
@@ -168,7 +169,9 @@ class Shown:
     def __init__(self, r, first):
         size, pitch = r.photo(0)[0].shape[::-1], 0 if r.road else 20
         self.r, self.vo, self.seen = r, SimpleNamespace(previous=None), {}
-        self.view = LiveView(self.vo, self.seen, r.name, first, r.count-1, size, r.camera[0], r.camera[2], pitch, note='relief patches')
+        self.keys = getattr(r, 'keys', None)
+        self.view = LiveView(self.vo, self.seen, getattr(r, 'route', r.name) if self.keys else r.name, first, r.count-1, size, r.camera[0], r.camera[2], pitch,
+                             note='relief patches')
 
     def frame(self, k, pair, relief, given, seconds):
         q, before = np.zeros((0, 4)), None
@@ -186,7 +189,7 @@ class Shown:
             flow = np.c_[before[:, :2], q[:, :2]].astype(np.float32)
             self.seen.update(temporal=flow, motion=flow, inlier=np.ones(len(q), bool))
         self.view.frame(SimpleNamespace(
-            frame_id=k*(1 if self.r.road else STEP), timestamp_ns=self.r.times[k], state='TRACKING' if k else 'INITIAL', reason=None,
+            frame_id=self.keys[k] if self.keys else k*(1 if self.r.road else STEP), timestamp_ns=self.r.times[k], state='TRACKING' if k else 'INITIAL', reason=None,
             method='relief patches', increment=np.linalg.inv(given[-2]) @ given[-1] if k else None, inliers=len(q), residual_px=None,
             latency_s=seconds, stages={}), pair)
 

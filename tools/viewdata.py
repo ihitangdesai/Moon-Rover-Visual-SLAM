@@ -35,6 +35,9 @@ def watch(core):
 
 def stereo_arrays(now):
     """Keypoints, stereo matches and points in metres, from the state StreamingStereoVO keeps."""
+    if now['features'] is None:  # a photo that was only followed, without ASIFT
+        none = lambda width: np.zeros((0, width), np.float32)
+        return dict(left=none(2), right=none(2), stereo=none(4), xyz_m=none(3))
     left, right = (cv.KeyPoint_convert(ks).reshape(-1, 2).astype(np.float32) for ks, _ in now['features'])
     xyz, pairs = now['points']
     ids = np.array(pairs, int).reshape(-1, 2)

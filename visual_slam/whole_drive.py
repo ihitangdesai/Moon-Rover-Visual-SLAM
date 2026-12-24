@@ -8,7 +8,7 @@ Poses are camera to world in metres, camera is (f in px, (cx, cy) in px, baselin
 """
 from collections import namedtuple
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from multiprocessing import get_context
 from pathlib import Path
@@ -45,6 +45,10 @@ class Weights:
     enough: float = .02  # m, finished when no pose moves further
     rounds: int = 12
     miss: float = .3  # m, loops missed by more are dropped, once
+
+    def sized(self, unit):
+        """The same weights for a drive on which a metre means this much. See drive_record.unit."""
+        return self if unit == 1 else replace(self, chain=(self.chain[0]*unit, self.chain[1]), loop=(self.loop[0]*unit, self.loop[1]), enough=self.enough*unit, miss=self.miss*unit)
 
 
 # ---------- What the camera's calibration misses ----------

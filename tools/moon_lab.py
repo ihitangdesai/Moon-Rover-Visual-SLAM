@@ -13,11 +13,33 @@ from pathlib import Path
 
 import cv2 as cv
 import numpy as np
+from scipy.spatial.transform import Rotation
 
 PHOTOS = '/leo01/zed2/left/image_rect_color', '/leo01/zed2/right/image_rect_color'
 CAMERAS = '/leo01/zed2/left/camera_info', '/leo01/zed2/right/camera_info'
 TRUE = '/vrpn_mocap/ZED2_camera_marker/pose'
+# How the left camera sits on the rover, from the recording's own fixed transforms: x, y, z in m, and the turn as x, y, z, w. x points forward, z up.
+MOUNT = (((0, 0, .1978), (0, 0, 0, 1)), ((.067, 0, 0), (0, 0, 0, 1)), ((.0446, 0, .2588), (0, 0, 0, 1)), ((0, 0, 0), (0, .2164, 0, .9763)),
+         ((0, 0, .015), (0, .025, 0, .9997)), ((-.01, .06, 0), (0, 0, 0, 1)), ((0, 0, 0), (.5, -.5, .5, -.5)))
+# From the marker of the motion capture to the rover's place on the ground. In its recorded poses the marker's x axis points left, y up and z
+# along the camera's view, seen from the way it drives (28 degrees down, as the mount). The fixed transform has x along the view and z up.
+MARKER = ((0, 0, 0), (.5, .5, .5, -.5)), ((.122, 0, -.509), (0, -.232, 0, .973))
 GREY = dict(bgra8=(4, cv.COLOR_BGRA2GRAY), rgba8=(4, cv.COLOR_RGBA2GRAY), bgr8=(3, cv.COLOR_BGR2GRAY), rgb8=(3, cv.COLOR_RGB2GRAY), mono8=(1, None))
+
+
+def joined(*parts):
+    """Transforms (x, y, z), (x, y, z, w), one after the other, as one 4 x 4 matrix."""
+    out = np.eye(4)
+    for shift, turn in parts:
+        T = np.eye(4)
+        T[:3, :3], T[:3, 3] = Rotation.from_quat(turn).as_matrix(), shift
+        out = out @ T
+    return out
+
+
+def camera_on_rover():
+    """Pose of the left camera (z forward, y down) on a level rover, in a world with z down, as tools.lunar_score.published_mount()."""
+    return np.diag([1., -1, -1, 1]) @ joined(*MOUNT)
 
 
 class Message:
@@ -148,6 +170,23 @@ def truth(bag):
         rows.append(m.numbers('d', 7))
     order = np.argsort(times, kind='stable')
     return np.array(times, np.int64)[order], np.array(rows)[order]  # x, y, z in m, and the turn as x, y, z, w
+
+
+def camera_poses(times, rows, at, longest=.2):
+    """For scoring only: true poses of the left camera at these times (ns), and which of them are known. times, rows: from truth(). Between
+    two measurements at most `longest` seconds apart the motion counts as even."""
+    keep = np.r_[True, np.diff(times) > 0]
+    times, rows = times[keep], rows[keep]
+    at = np.asarray(at, np.int64)
+    k = np.clip(np.searchsorted(times, at, 'right'), 1, len(times)-1)
+    gap = times[k]-times[k-1]
+    share = np.clip((at-times[k-1])/gap, 0, 1)
+    first, second = Rotation.from_quat(rows[k-1, 3:]), Rotation.from_quat(rows[k, 3:])
+    out = np.tile(np.eye(4), (len(at), 1, 1))
+    out[:, :3, :3] = (first*Rotation.from_rotvec(share[:, None]*(first.inv()*second).as_rotvec())).as_matrix()
+    out[:, :3, 3] = rows[k-1, :3]+share[:, None]*(rows[k, :3]-rows[k-1, :3])
+    known = (gap <= longest*1e9) & (at >= times[0]) & (at <= times[-1])
+    return out @ joined(*MARKER, *MOUNT), known
 
 
 if __name__ == '__main__':

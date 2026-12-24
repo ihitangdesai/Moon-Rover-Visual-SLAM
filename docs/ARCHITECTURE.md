@@ -39,6 +39,15 @@ It needs the image centre right to a small fraction of a pixel: 511.5 on LuSNAR,
 position (at most D, 1.5 m, and 4.12 m minus D on the Moon) and two other matches agree. A GTSAM pose graph then corrects the keyframes. `pose` stays the uncorrected path, `corrected` is the pose after loop closure.
 After a loss no more loops are searched. The 4.12 m is the repeat of LuSNAR's simulated ground, which the real Moon does not have.
 
+## The whole drive at once
+Being tested in stages, off by default: `KeyframeStereoVO(window=5, relief=True, whole=...)`, or `live_run ... whole`. No result is claimed yet.
+1. `drive_record.py` keeps what the ground patches saw. It looks twice at every step where few patches were found again or the motion jumped, and mends a false one.
+2. `loop_rule.py` finds loops with one rule for every place. The rover tests its own matcher against photos a few metres back, and so learns whether the ground repeats and how often.
+3. `whole_drive.py` solves all poses and all patches together at the end, `finish()`. It can also correct the camera's calibration, if the photos ask for it. `drive_closer.py` ties this to the pipeline.
+4. `key_photos.py`, with `choose=True`: a photo becomes a keyframe when less than half of the last keyframe's patches are found in it. The photos between are followed with the patches alone, without ASIFT.
+
+The lengths in the settings fit a car and a rover. For a small robot that sees the ground nearer than 1.5 m they shrink in proportion.
+
 ## Optional parts
 | Part | Code | State |
 |---|---|---|
@@ -46,6 +55,7 @@ After a loss no more loops are searched. The 4.12 m is the repeat of LuSNAR's si
 | Bundle adjustment | `local_ba.py`, GTSAM | Works, off by default: position got worse |
 | Patches of ground, far landmarks | `relief.py` | Works, off by default. The most accurate version |
 | Loop closure | `loop_closer.py`, `loop_layer.py`, `drift.py` | Works, off by default |
+| The whole drive at once | `drive_closer.py`, `drive_record.py`, `loop_rule.py`, `whole_drive.py`, `key_photos.py` | Being tested, off by default |
 | Older loop closure, place recognition | `loop_closure.py`, `place_recognition.py`, `slam_enhanced.py` | **Not functional:** a loop never becomes a constraint, so the path never changes |
 
 ## Known limits
