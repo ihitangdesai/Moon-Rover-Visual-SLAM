@@ -22,7 +22,7 @@ Accuracy first, real time last. Each step gets a plan with a pass mark before it
 **After step 4b:** without loop closure Moon_2 to 4 end .08 to .19 m off, before .6 to 1.1 m. Moon_1 to 7 and KITTI 00 are used. Moon_8, Moon_9 and KITTI 10 are unopened.
 
 **Main risks**
-- One missing key photo can cause a false step of 4 m that goes unnoticed. A repair is being tested, for step 4d.
+- One missing key photo can cause a false step of 4 m that goes unnoticed. A first repair bridges one bad photo without a false step, but still gets lost at longer gaps. It goes on in step 4d.
 - Loop closure: of the LuSNAR sequences only Moon_5 returns near its start, facing another way. Develop on out-and-back drives and KITTI 05 and 06.
 - Loop closure: the simulated ground repeats every 4.12 m, so a wrong place can match perfectly.
 - Loop closure: the keyframe pipeline does not suit KITTI's speed yet (its 3D check drops points that move over 2 m).
