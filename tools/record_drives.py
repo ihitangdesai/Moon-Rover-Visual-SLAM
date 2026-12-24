@@ -249,8 +249,8 @@ def choose(name):
     print('done', name, len(keys), 'key photos of', r.count)
 
 
-def drive(r, file, seed, live=''):
-    """r: count, camera, photo(k) and motion(k)."""
+def drive(r, file, seed, live='', dense=False):
+    """r: count, camera, photo(k) and motion(k). dense: see ReliefWindow."""
     file.parent.mkdir(parents=True, exist_ok=True)
     state, made, lost = file.with_suffix('.pkl'), code(), 0
     if state.exists():
@@ -259,7 +259,7 @@ def drive(r, file, seed, live=''):
         if began != made:
             raise SystemExit(f'{state} was made by other code. Remove it to start again')
     else:
-        window, record, given, seconds = ReliefWindow(r.camera, seed), DriveRecord(r.camera), [], []
+        window, record, given, seconds = ReliefWindow(r.camera, seed, dense=dense), DriveRecord(r.camera), [], []
     shown = relief_run.Shown(r, len(given)) if live else None
 
     def ready(k):
@@ -308,7 +308,7 @@ def main(out, name, seed, live=''):
         print('already complete', name, seed)
         return
     cv.setNumThreads(1)
-    drive(r, file, int(seed), live)
+    drive(r, file, int(seed), live, dense=bool(r.keys))  # as KeyframeStereoVO with the rule
     print('done', name, seed)
 
 

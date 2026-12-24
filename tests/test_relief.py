@@ -181,6 +181,18 @@ class ReliefTests(unittest.TestCase):
                 np.testing.assert_allclose(np.linalg.inv(w.poses[-2]) @ w.poses[-1], motions[k], atol=1e-12)
         self.assertTrue(w.notes[3][1] and w.notes[6][0])  # before it the window moves, after it the motion is refined again
 
+    def test_dense_adds_patches_on_far_ground_only(self):
+        _, photos, motions, used = drive()
+        plain, dense = (ReliefWindow(CAMERA, dense=x) for x in (False, True))
+        for w in (plain, dense):
+            for k in range(2):
+                w.add(prepare(*photos[k]), motions[k], used[k])
+        few, many = plain.keyframes[0], dense.keyframes[0]
+        spots = lambda k: set(map(tuple, k.patches.at.astype(int).tolist()))
+        self.assertEqual(spots(few)-spots(many), set())
+        self.assertGreater(many.far.sum(), 1.5*few.far.sum())
+        self.assertAlmostEqual((many.good & ~many.far).sum(), (few.good & ~few.far).sum(), delta=5)  # a few lie right at the border
+
     def test_a_failed_start_is_kept_and_counted(self):
         """Black photos: nothing is found, so ASIFT's motion stays."""
         black, T = np.zeros(SIZE, np.uint8), np.eye(4)

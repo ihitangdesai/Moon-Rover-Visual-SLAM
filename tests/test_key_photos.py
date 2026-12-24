@@ -3,11 +3,13 @@ from functools import lru_cache
 import tempfile
 import unittest
 
+import cv2 as cv
 import numpy as np
 
 from tests import test_keyframe_vo as base, test_relief_vo
 from tests.test_loop_opposite import rover
 from tests.test_relief import CAMERA, DOWN, drive, photograph
+from tools.record_drives import bending
 from visual_slam.drive_record import apart, unit
 from visual_slam.key_photos import Follower
 from visual_slam.keyframe_vo import LIMIT
@@ -42,6 +44,21 @@ class FollowerTests(unittest.TestCase):
         self.assertGreater(shares[0], .6)
         self.assertLess(shares[-1], .5)
 
+    def test_a_sharp_turn_with_a_bent_lens_does_not_lose_the_ground(self):
+        """Real lenses differ from their calibration file. On KITTI 06 the refinement then stopped too early in every sharp turn, and the ground seemed lost."""
+        size = photograph(np.eye(4), False).shape[::-1]
+        bent = [bending('lens', right, size, CAMERA) for right in (False, True)]  # 2 px at the edge
+        seen = lambda P: [cv.remap(photograph(P, right), bent[right], None, cv.INTER_LANCZOS4, borderMode=cv.BORDER_REPLICATE) for right in (False, True)]
+        pair = seen(np.eye(4))
+        follower = Follower(CAMERA, prepare(*pair), pair[0])
+        for k in (1, 2):
+            true = ahead(.3*k, 10*k)
+            motion, share = follower.look(*seen(true))
+            off = apart(true, motion)
+            self.assertGreater(share, .5)  # .12 at the second photo with 20 steps
+            self.assertLess(off[0], .02)
+            self.assertLess(off[1], .15)
+
     def test_without_light_every_photo_is_left_to_asift(self):
         pair = drive()[1][0]
         dark = np.zeros_like(pair[0])
@@ -52,8 +69,8 @@ class FollowerTests(unittest.TestCase):
 
 @lru_cache(1)
 def slow_drive(count=17):
-    """True poses and photo pairs, .2 m apart, with a stop in the middle."""
-    way = np.r_[np.arange(8), 7, 7, np.arange(8, count-2)]*.2
+    """True poses and photo pairs, .3 m apart, with a stop in the middle."""
+    way = np.r_[np.arange(8), 7, 7, np.arange(8, count-2)]*.3
     poses = [ahead(s, 6*np.sin(s)) for s in way]
     with ThreadPoolExecutor(4) as pool:
         photos = list(pool.map(lambda job: photograph(*job), [(P, right) for P in poses for right in (False, True)]))
@@ -83,6 +100,7 @@ class PipelineTests(unittest.TestCase):
         only = self.moon(every=1, relief=True)  # the same as if there were no other photos
         for k in keys:
             np.testing.assert_allclose(only.push(k, k, *photos[k]).pose, given[k].pose, atol=1e-9)
+            only.relief.dense = True  # as with the rule
         got = vo.finish()
         self.assertEqual(list(got), list(range(len(photos))))
         again = make()

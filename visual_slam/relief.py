@@ -23,6 +23,7 @@ DIFFER = 1.5  # with a noisy camera: a patch may differ this many times as much 
 MOST = 600  # near patches of a keyframe in the window
 LEAST = 100  # patches every pose needs. With fewer, for example in deep shadow, ASIFT's motion is better and stays
 SCALE = .3  # px, errors far above it count little
+CLOSE = 10  # px, side of the squares that get one far patch each, with dense=True. Otherwise 20
 EDGE = 12  # px between a patch's middle and the edge of the photo
 HALF, SUB = 5, 2  # patches of 11 x 11 pixels with 2 x 2 samples in each
 UP = 4  # cv.remap rounds positions to 1/32 px, so patches are looked up in enlarged photos
@@ -209,11 +210,12 @@ class Keyframe:
 class ReliefWindow:
     """Give every keyframe to add(). The last `window` poses of the path are refined together, older ones stay."""
 
-    def __init__(self, camera, seed=42, window=5):
-        """camera: focal length, image centre (x, y), distance between the two cameras in metres."""
+    def __init__(self, camera, seed=42, window=5, dense=False):
+        """camera: focal length, image centre (x, y), distance between the two cameras in metres. dense: far ground gets a patch in every
+        square of CLOSE px. The far patches tell the direction, because they stay in view longest."""
         if window <= max(NEXT):
             raise ValueError(f'The window must hold more than {max(NEXT)} keyframes')
-        self.camera, self.seed, self.window = camera, seed, window
+        self.camera, self.seed, self.window, self.dense = camera, seed, window, dense
         self.poses, self.keyframes, self.notes = [], {}, []
         self.view, self.asift = None, np.zeros((0, 2))  # of the newest keyframe: its photos, and the left pixels ASIFT used
 
@@ -264,7 +266,8 @@ class ReliefWindow:
     def _keyframe(self, ahead):
         """The last keyframe with its patches. Its ASIFT points are complete now: from the motions to it and from it."""
         view = self.view
-        at = np.unique(np.r_[self.asift.round().astype(int), ahead.round().astype(int), corners(view.light, view.found)], axis=0)
+        far = [corners(view.light, view.found & (view.disparity < FAR), cell=CLOSE)] if self.dense else []
+        at = np.unique(np.concatenate([self.asift.round().astype(int), ahead.round().astype(int), corners(view.light, view.found), *far]), axis=0)
         height, width = view.light.shape
         at = at[((at > EDGE) & (at < (width-EDGE-1, height-EDGE-1))).all(1)]
         patches, side = Patches(self.camera, view.light, view.disparity, at), 2*HALF+1

@@ -13,12 +13,13 @@ import numpy as np
 from visual_slam.relief import EDGE, LEAST, SCALE, Patches, corners, enlarge, grey, light, likeness, project
 from visual_slam.stereo_motion import refine
 
-ENOUGH = .5  # share of the patches that must be found in a photo that does not become a key photo
+ENOUGH = .35  # share of the patches that must be found in a photo that does not become a key photo
 MOST = 400  # patches followed
 FLOW = dict(winSize=(21, 21), maxLevel=3, criteria=(cv.TERM_CRITERIA_COUNT | cv.TERM_CRITERIA_EPS, 30, .01), flags=cv.OPTFLOW_USE_INITIAL_FLOW)
 BACK, OFF = .7, 2.  # px: the flow must lead back to its start, and fit the motion
 SURE = .3  # share of the patches at which a start is not doubted any more
 SEARCHES = 3  # per start
+STEPS = 100  # of the refinement, at most. In sharp turns of a real camera it takes up to 60. With its usual 20 the ground seemed lost there
 
 
 class Follower:
@@ -88,7 +89,7 @@ class Follower:
             pixels, found = self.patches.find_pair(large, np.linalg.inv(motion), self.good, self.least)
             if found.sum() <= best[0]:
                 break
-            motion, ok = refine(self.own[found], pixels[found], motion, *self.camera, scale=SCALE)
+            motion, ok = refine(self.own[found], pixels[found], motion, *self.camera, scale=SCALE, steps=STEPS)
             if not ok:
                 break
             best = int(found.sum()), motion
