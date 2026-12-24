@@ -1,0 +1,372 @@
+"""The whole drive weighed at once: all poses, all patches, loops, and what the camera's calibration misses. See GLOBAL_BA_PLAN.md.
+
+The patches come from DriveRecord. Each keyframe with its patches becomes one condensed link to the keyframes that saw
+them: the patches are solved and removed, and what stays is how they want these poses to lie, and how firmly. A link
+knows relative poses only, so it stays good when a loop bends the whole path, and only the poses are solved again.
+
+Poses are camera to world in metres, camera is (f in px, (cx, cy) in px, baseline in m). Not used by the pipeline yet.
+"""
+from collections import namedtuple
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
+from functools import lru_cache
+from multiprocessing import get_context
+from pathlib import Path
+import tempfile
+
+import numpy as np
+import scipy.sparse as sparse
+from scipy.sparse.linalg import splu
+from scipy.spatial.transform import Rotation
+
+from visual_slam.drive_record import apart
+
+STORED = 'own', 'gap', 'idx', 'pix', 'p0', 'v0'  # what is needed from DriveRecord.arrays()
+LEAST = 20  # patches that a keyframe needs for a link
+STEPS = 6  # of the solution of each patch
+TOGETHER = 8  # keyframes per job of a process
+
+# host: keyframe number. others: numbers of the keyframes that saw its patches. rest: their poses in the host's camera when
+# the link was made. A: how firmly, v: the pull, for moves of the others (turn, step, in their own axes) and the camera's
+# numbers. cost: of the patches. bent: the camera's numbers when the link was made.
+Link = namedtuple('Link', 'host others rest A v cost bent')
+Result = namedtuple('Result', 'path bent cost before notes loops dropped')
+
+
+@dataclass(frozen=True)
+class Weights:
+    patch: float = .2  # px, errors of a patch far above it count little. One judgement per patch, over all photos that saw it
+    chain: tuple = .05, .3  # m, degrees: how far a step may leave the driven one. Holds the path together where few patches do
+    loop: tuple = .05, .3  # m, degrees
+    bend: float = 1.  # px, expected size of each of the camera's numbers
+    enough: float = .02  # m, finished when no pose moves further
+    rounds: int = 8
+    miss: float = .3  # m, loops missed by more are dropped, once
+
+
+# ---------- What the camera's calibration misses ----------
+
+def _powers(low, high):
+    return [(a, n-a) for n in range(low, high+1) for a in range(n, -1, -1)]
+
+
+class Bend:
+    """A smooth shift of the pixels, the same in every photo pair: polynomials up to degree 3 of the place in the photo.
+
+    The left camera keeps its centre, focal length and direction from the file, because a change of those looks like
+    another path. So do the two patterns that look like a moved centre in both photos. 32 numbers in px stay.
+    """
+
+    def __init__(self):
+        self.terms = [(c, a, b) for c in (0, 1) for a, b in _powers(2, 3)]+[(c, a, b) for c in (2, 3) for a, b in _powers(0, 3)]
+        same = np.zeros((len(self.terms), 2))
+        for c in range(4):  # x^2, xy in both photos, and xy, y^2
+            for pattern, shift in enumerate(((1, 0), (0, 1))):
+                a, b = np.add(shift, (1, 0) if c % 2 == 0 else (0, 1))
+                same[self.terms.index((c, a, b)), pattern] = 1
+        self.mix = np.linalg.svd(same)[0][:, 2:]
+        self.size = self.mix.shape[1]
+
+    def basis(self, pixels, camera):
+        """n x 4 x size: how each number moves the four pixel values."""
+        f, (cx, cy), _ = camera
+        out = np.zeros((len(pixels), 4, len(self.terms)))
+        places = [((pixels[:, 2*s]-cx)/f, (pixels[:, 2*s+1]-cy)/f) for s in (0, 1)]
+        for k, (c, a, b) in enumerate(self.terms):
+            x, y = places[c//2]
+            out[:, c, k] = x**a*y**b
+        return out @ self.mix
+
+
+# ---------- One keyframe and its patches ----------
+
+def _skew(v):
+    S = np.zeros((*v.shape, 3))
+    S[..., 0, 1], S[..., 0, 2], S[..., 1, 2] = -v[..., 2], v[..., 1], -v[..., 0]
+    return S-S.swapaxes(-1, -2)
+
+
+def _look(x, i, R, t, seen, camera):
+    """Each view of each patch. x: direction in the host's photo and inverse depth. Place, first number of the right photo's place, errors in px."""
+    f, (cx, cy), b = camera
+    D = R[:, :, 0]*x[i, :1]+R[:, :, 1]*x[i, 1:2]+R[:, :, 2]+x[i, 2:]*t
+    D[:, 2] = np.maximum(D[:, 2], .02)
+    right, row = D[:, 0]-b*x[i, 2], f*D[:, 1]/D[:, 2]+cy
+    return D, right, seen-np.stack([f*D[:, 0]/D[:, 2]+cx, row, f*right/D[:, 2]+cx, row], 1)
+
+
+def _slopes(D, right, R, t, camera):
+    """How the four pixel values move with the place, and with the patch's three numbers."""
+    f, _, b = camera
+    z, o = 1/D[:, 2], np.zeros(len(D))
+    row = np.stack([o, f*z, -f*D[:, 1]*z*z], 1)
+    J = np.stack([np.stack([f*z, o, -f*D[:, 0]*z*z], 1), row, np.stack([f*z, o, -f*right*z*z], 1), row], 1)
+    depth = (J @ t[:, :, None])[:, :, 0]
+    depth[:, 2] -= f*b*z
+    return J, np.concatenate([J @ R[:, :, :2], depth[:, :, None]], 2)
+
+
+def condense(own, view, idx, pix, W, camera, scale, bend=None, bent=np.zeros(0)):
+    """own: n x 4 pixels of the patches in the host pair. view, idx, pix: camera number, patch number and pixels of every later view.
+
+    W: host camera to each other camera. Returns (A, v, cost) of a Link.
+    """
+    f, (cx, cy), b = camera
+    n, m, K, c2 = len(own), len(W), len(bent), scale**2
+    order = np.argsort(np.r_[np.arange(n), idx], kind='stable')  # all views of a patch together, the host's first
+    i, k, seen = np.r_[np.arange(n), idx][order], np.r_[np.full(n, m), view][order], np.r_[own, pix][order]
+    starts = np.flatnonzero(np.r_[True, np.diff(i) > 0])
+    total = lambda rows: np.add.reduceat(rows, starts, axis=0)
+    R, t = np.r_[W[:, :3, :3], np.eye(3)[None]][k], np.r_[W[:, :3, 3], np.zeros((1, 3))][k]
+    if K:
+        F = bend.basis(seen, camera)
+        seen = seen-F @ bent
+    first = seen[starts]
+    x = np.c_[(first[:, 0]-cx)/f, (first[:, 1]-cy)/f, np.maximum(first[:, 0]-first[:, 2], .05)/(f*b)]
+    tr = lambda J: J.swapaxes(1, 2)
+
+    def look(x):
+        D, right, r = _look(x, i, R, t, seen, camera)
+        return D, right, r, total((r*r).sum(1))
+
+    def normal(J, r):
+        return total(tr(J) @ J), total((tr(J) @ r[:, :, None])[:, :, 0])
+    now, damping = look(x), np.full(n, 1e-4)
+    for _ in range(STEPS):  # one judgement per patch does not move its own best place, so no weights are needed here
+        H, g = normal(_slopes(*now[:2], R, t, camera)[1], now[2])
+        H += (damping[:, None]*np.einsum('nii->ni', H)+1e-12)[:, :, None]*np.eye(3)
+        step = np.linalg.solve(H, g[:, :, None])[:, :, 0]
+        new = x+step
+        new[:, 2] = np.maximum(new[:, 2], 1e-7)
+        better = look(new)[3] <= now[3]
+        x, damping = np.where(better[:, None], new, x), np.where(better, damping/10, damping*10)
+        now = look(x)
+        if np.abs(step[better]).max(initial=0) < 1e-9:
+            break
+    D, right, r, S = now
+    J, Jx = _slopes(D, right, R, t, camera)
+    H, g = normal(Jx, r)
+    w, moves = 1/(1+S/c2), k < m
+    # Slopes for a small turn and step of the other camera, in its own axes
+    B = np.concatenate([J[moves] @ _skew(D[moves]), -J[moves]*x[i[moves], 2][:, None, None]], 2)
+    C, pull, A = np.zeros((n, 6*m+K, 3)), np.zeros((n, 6*m+K)), np.zeros((6*m+K, 6*m+K))
+    blocks, sides, at = np.zeros((n, m, 6, 3)), np.zeros((n, m, 6)), (i[moves], k[moves])
+    blocks[at], sides[at] = tr(B) @ Jx[moves], (tr(B) @ r[moves][:, :, None])[:, :, 0]
+    C[:, :6*m], pull[:, :6*m] = blocks.reshape(n, 6*m, 3), sides.reshape(n, 6*m)
+    weigh = w[i][:, None, None]
+    BB = (tr(B) @ B)*weigh[moves]
+    for a in range(m):
+        A[6*a:6*a+6, 6*a:6*a+6] = BB[k[moves] == a].sum(0)
+    if K:
+        C[:, 6*m:], pull[:, 6*m:] = total(tr(F) @ Jx), total((tr(F) @ r[:, :, None])[:, :, 0])
+        A[6*m:, 6*m:] = np.tensordot(F*weigh, F, ((0, 1), (0, 1)))
+        BF = tr(B) @ (F*weigh)[moves]
+        for a in range(m):
+            A[6*a:6*a+6, 6*m:] = BF[k[moves] == a].sum(0)
+        A[6*m:, :6*m] = A[:6*m, 6*m:].T
+    inverse = np.linalg.inv(H+(1e-9*np.einsum('nii->n', H)+1e-12)[:, None, None]*np.eye(3))
+    CK = C @ inverse
+    flat = lambda X: X.swapaxes(0, 1).reshape(6*m+K, 3*n)
+    A -= flat(CK*w[:, None, None]) @ flat(C).T
+    return A, w @ (pull-(CK @ g[:, :, None])[:, :, 0]), float(c2*np.log1p(S/c2).sum())
+
+
+def host_link(data, j, poses, first, camera, scale, bend=None, bent=np.zeros(0)):
+    """Link of keyframe j, or None if too few of its patches were seen again. poses: from keyframe `first` on."""
+    (p, q), (a, b) = data['p0'][j:j+2], data['v0'][j:j+2]
+    gap, idx, pix = (np.asarray(data[n][a:b]) for n in ('gap', 'idx', 'pix'))
+    there = gap+j-first < len(poses)
+    names, idx = np.unique(idx[there], return_inverse=True)
+    if len(names) < LEAST:
+        return None
+    gaps, view = np.unique(gap[there], return_inverse=True)
+    own, others = np.asarray(data['own'][p:q][names], float), poses[j-first+gaps]
+    rest = np.linalg.inv(poses[j-first]) @ others
+    A, v, cost = condense(own, view, idx, pix[there].astype(float), np.linalg.inv(rest), camera, scale, bend, bent)
+    return Link(j, j+gaps, rest, A, v, cost, bent)
+
+
+@lru_cache(2)
+def _opened(folder):
+    return {n: np.load(Path(folder)/f'{n}.npy', mmap_mode='r') for n in STORED}
+
+
+def _host_links(job):
+    source, hosts, *rest = job
+    data = source if isinstance(source, dict) else _opened(source)
+    return [x for x in (host_link(data, j, *rest) for j in hosts) if x]
+
+
+def firm(old, new, motion, sizes, scale, K):
+    """Link with a known motion from camera new to camera old, off by about sizes (m, degrees)."""
+    A = np.zeros((6+K, 6+K))
+    A[:6, :6] = scale**2*np.diag(np.r_[np.full(3, np.radians(sizes[1])**-2), np.full(3, sizes[0]**-2.)])
+    return Link(int(old), np.array([int(new)]), np.asarray(motion, float)[None], A, np.zeros(6+K), 0., np.zeros(K))
+
+
+# ---------- All keyframes ----------
+
+class Links:
+    """All links of a drive, those with equally many poses side by side, so that they are added up in one go."""
+
+    def __init__(self, links, count):
+        self.count, self.groups, by = count, [], {}
+        for x in links:
+            by.setdefault(len(x.others), []).append(x)
+        for _, same in sorted(by.items()):
+            for k in range(0, len(same), TOGETHER*64):  # in parts, for less memory
+                group = Link(*(np.array(x) for x in zip(*same[k:k+TOGETHER*64])))
+                self.groups.append((group, np.c_[group.host, group.others]))
+        keys = np.concatenate([(at[:, :, None]*count+at[:, None, :]).ravel() for _, at in self.groups])
+        names, where = np.unique(keys, return_inverse=True)  # every pair of poses that some link connects
+        self.order, self.first = np.argsort(where, kind='stable'), np.r_[0, np.cumsum(np.bincount(where))[:-1]]
+        self.column, self.row = names % count, np.r_[0, np.cumsum(np.bincount(names//count, minlength=count))]
+
+    def pulls(self, P, bent):
+        """For each group: its links, its poses, their motions now, and how far these are from the links' own (n x 6m, turn and step)."""
+        inverse = np.linalg.inv(P)
+        for x, at in self.groups:
+            T = inverse[x.host][:, None] @ P[x.others]
+            back = x.rest[..., :3, :3].swapaxes(-1, -2)
+            Q = back @ T[..., :3, :3]
+            w = Rotation.from_matrix(Q.reshape(-1, 3, 3)).as_rotvec().reshape(*x.others.shape, 3)
+            step = (back @ (T[..., :3, 3]-x.rest[..., :3, 3])[..., None])[..., 0]
+            e = np.c_[np.concatenate([w, step], 2).reshape(len(at), -1), bent-x.bent]
+            yield x, at, T, back, Q, w, e, (x.A @ e[:, :, None])[:, :, 0]
+
+    def change(self, P, bent):
+        """What the links cost at these poses, more than where they were made."""
+        return float(sum((e*Ae).sum()-2*(x.v*e).sum() for x, *_, e, Ae in self.pulls(P, bent)))
+
+    def equations(self, P, bent):
+        """Normal equations for small moves of all poses and the camera's numbers: poses, border, camera, and both right sides."""
+        K, blocks = len(bent), []
+        g, border, corner, side = np.zeros((self.count, 6)), np.zeros((self.count, 6, K)), np.zeros((K, K)), np.zeros(K)
+        for x, at, T, back, Q, w, e, Ae in self.pulls(P, bent):
+            n, m = x.others.shape
+            S = _skew(w)
+            Jr = np.eye(3)+S/2+S @ S/12  # inverse right Jacobian of a small turn
+            M, a = np.zeros((n, m, 6, m+1, 6)), np.arange(m)  # moves of the host, then of the others
+            M[:, :, :3, 0, :3] = -Jr @ T[..., :3, :3].swapaxes(-1, -2)
+            M[:, :, 3:, 0, 3:], M[:, :, 3:, 0, :3] = -back, back @ _skew(T[..., :3, 3])
+            M[:, a, :3, a+1, :3], M[:, a, 3:, a+1, 3:] = Jr.swapaxes(0, 1), Q.swapaxes(0, 1)
+            M = M.reshape(n, 6*m, 6*m+6)
+            Mt, u = M.swapaxes(1, 2), x.v-Ae
+            np.add.at(g, at, (Mt @ u[:, :6*m, None]).reshape(n, m+1, 6))
+            blocks.append((Mt @ (x.A[:, :6*m, :6*m] @ M)).reshape(n, m+1, 6, m+1, 6).swapaxes(2, 3).reshape(-1, 6, 6))
+            if K:
+                side += u[:, 6*m:].sum(0)
+                corner += x.A[:, 6*m:, 6*m:].sum(0)
+                np.add.at(border, at, (Mt @ x.A[:, :6*m, 6*m:]).reshape(n, m+1, 6, K))
+        blocks = np.add.reduceat(np.concatenate(blocks)[self.order], self.first, axis=0)
+        H = sparse.bsr_matrix((blocks, self.column, self.row), shape=(6*self.count, 6*self.count)).tocsc()
+        return H, border.reshape(6*self.count, K), corner, g.ravel(), side
+
+    def relax(self, P, bent, prior=0., steps=3, damping=0.):
+        """Poses that fit the links as they are. The first pose is held."""
+        for _ in range(steps):
+            H, B, D, g, h = self.equations(P, bent)
+            H, B, g = H[6:, 6:], B[6:], g[6:]
+            D, h = D+prior*np.eye(len(bent)), h-prior*bent
+            solver = splu((H+sparse.diags(damping*H.diagonal()+1e-9)).tocsc(), permc_spec='MMD_AT_PLUS_A', diag_pivot_thresh=0.,
+                          options=dict(SymmetricMode=True))
+            y, change = solver.solve(g), np.zeros(len(bent))
+            if len(bent):
+                X = solver.solve(B)
+                change = np.linalg.solve(D-B.T @ X+damping*np.diag(np.diag(D)), h-B.T @ y)
+                y -= X @ change
+            P, bent = moved(P, np.r_[np.zeros(6), y]), bent+change
+            if np.abs(y).max() < 3e-5 and np.abs(change).max(initial=0) < 1e-3:
+                break
+        return P, bent
+
+
+def moved(P, d):
+    d, Q = d.reshape(-1, 6), P.copy()
+    Q[:, :3, 3] += (P[:, :3, :3] @ d[:, 3:, None])[:, :, 0]
+    Q[:, :3, :3] = P[:, :3, :3] @ Rotation.from_rotvec(d[:, :3]).as_matrix()
+    return Q
+
+
+class WholeDrive:
+    """data: arrays() of DriveRecord. driven: its path. folder: for the patches while several processes work. Use it in a with statement."""
+
+    def __init__(self, data, driven, camera, weights=Weights(), workers=1, folder=None, say=None):
+        self.driven, self.camera, self.weights, self.say = np.array(driven, float), camera, weights, say or (lambda text: None)
+        self.pool = self.folder = None
+        self.source = data
+        if workers > 1:
+            self.folder = tempfile.TemporaryDirectory(dir=folder, prefix='whole_drive_')
+            for name in STORED:
+                np.save(Path(self.folder.name)/f'{name}.npy', data[name])
+            self.source, self.pool = self.folder.name, ProcessPoolExecutor(workers, get_context('forkserver'))
+        self.later = int(np.max(data['gap'], initial=1))  # keyframes after which a patch may still be seen
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        if self.pool:
+            self.pool.shutdown()
+            self.folder.cleanup()
+
+    def measure(self, P, bent, bend, known):
+        """Links of all keyframes at these poses, with the known ones, and the total cost."""
+        jobs = [(self.source, range(a, min(a+TOGETHER, len(P)-1)), P[a:a+TOGETHER+self.later], a, self.camera, self.weights.patch, bend, bent)
+                for a in range(0, len(P)-1, TOGETHER)]
+        found = [x for part in (self.pool.map if self.pool else map)(_host_links, jobs) for x in part]
+        cost = sum(x.cost for x in found)+Links(known, len(P)).change(P, bent)+self._prior(bent)*float(bent @ bent)
+        return Links(found+known, len(P)), cost
+
+    def _prior(self, bent):
+        return (self.weights.patch/self.weights.bend)**2 if len(bent) else 0.
+
+    def solve(self, loops=(), start=None, bend=None, bent=None):
+        """loops: (new keyframe, old keyframe, motion new camera to old camera). bend: a Bend, to find the camera's numbers as well.
+
+        Every patch is measured again at the new poses until no pose moves by more than weights.enough.
+        """
+        loops, dropped = list(loops), []
+        P, bent, before, notes = np.array(self.driven if start is None else start, float), np.zeros(bend.size if bend else 0) if bent is None else bent, None, []
+        while True:
+            P, bent, cost, first, more = self._solve(loops, P, bend, bent)
+            before, notes = first if before is None else before, notes+more
+            off = [np.linalg.norm((np.linalg.inv(M) @ np.linalg.inv(P[old]) @ P[new])[:3, 3]) for new, old, M in loops]
+            bad = [x for x, far in zip(loops, off) if far > self.weights.miss]
+            if dropped or not bad:
+                return Result(P, bent, cost, before, notes, loops, dropped)
+            dropped = bad
+            loops = [x for x, far in zip(loops, off) if far <= self.weights.miss]
+            self.say(f'{len(bad)} of {len(off)} loops missed by more than {self.weights.miss} m, dropped')
+
+    def _solve(self, loops, P, bend, bent):
+        w, K, prior = self.weights, len(bent), self._prior(bent)
+        steps = np.linalg.inv(self.driven[:-1]) @ self.driven[1:]
+        known = [firm(j, j+1, M, w.chain, w.patch, K) for j, M in enumerate(steps)]+[firm(old, new, M, w.loop, w.patch, K) for new, old, M in loops]
+        links, cost = self.measure(P, bent, bend, known)
+        before, notes = cost, []
+        if loops:  # poses first: the loops pull the path together
+            P, bent = links.relax(P, bent, prior, steps=8)
+            links, cost = self.measure(P, bent, bend, known)
+        for _ in range(w.rounds):
+            for damping in (0., 1e-2, 1., 1e2, 1e4):
+                Q, new = links.relax(P, bent, prior, steps=1 if damping else 3, damping=damping)
+                trial, after = self.measure(Q, new, bend, known)
+                if after <= cost*(1+1e-9):
+                    break
+            else:
+                break
+            move = float(np.linalg.norm(Q[:, :3, 3]-P[:, :3, 3], axis=1).max())
+            notes.append((cost, after, move))
+            self.say(f'cost {cost:.2f} -> {after:.2f}, furthest move {move:.4f} m')
+            P, bent, links, cost = Q, new, trial, after
+            if move < w.enough:
+                break
+        return P, bent, cost, before, notes
+
+
+def largest_changes(P, driven):
+    """Largest difference of a step from the driven one: metres, degrees."""
+    step = lambda X: np.linalg.inv(X[:-1]) @ X[1:]
+    off = np.array([apart(a, b) for a, b in zip(step(np.asarray(driven)), step(np.asarray(P)))])
+    return off.max(0)

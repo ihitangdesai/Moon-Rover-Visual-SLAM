@@ -1,6 +1,7 @@
 """Stage 2 of GLOBAL_BA_PLAN.md: loops with the one rule and with today's rules, on drives of tools.record_drives.
 
-  python -m tools.find_returns ahead OUT DRIVES NAME SEED PART PARTS   measures most matches ahead, for a part of the key photos
+  python -m tools.find_returns ahead OUT DRIVES NAME SEED PART PARTS [test]   measures most matches ahead, for a part of the
+                                                                       key photos. test: only what the matcher is tested with
   python -m tools.find_returns run OUT DRIVES NAME SEED one|today      one key photo after the other. Never opens a true path
 
 DRIVES/NAME_SEED.npz holds the path. Both rules get the same path and the same matches, which OUT/matches keeps. So every
@@ -103,13 +104,13 @@ def wanted(layers, P, points, photos):
                 yield k, old
 
 
-def ahead(out, drives, name, seed, part, parts):
+def ahead(out, drives, name, seed, part, parts, only=''):
     """On repeating ground the one rule looks elsewhere as soon as it knows that, so there only its test is done ahead."""
     r, seed, part, parts = Route(name), int(seed), int(part), int(parts)
     P, points, measure = level(r, load(drives, name, seed)), ground(out, r, seed), matches(out, r, seed)
     size = r.photo(0)[0].shape[::-1]
     layers = {rule: make_layer(rule, r, None, size) for rule in ('one', 'today')}
-    if not r.road:
+    if only or not r.road:
         layers['one'].repeat = 0.
         del layers['today']
     for new, old in wanted(layers, P, points, range(r.count*part//parts, r.count*(part+1)//parts)):
