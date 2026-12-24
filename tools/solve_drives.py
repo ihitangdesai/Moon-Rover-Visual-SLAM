@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from tools.record_drives import Route
-from visual_slam.whole_drive import Bend, WholeDrive, largest_changes
+from visual_slam.whole_drive import WholeDrive, largest_changes
 
 LOOPS = 30  # points that a loop needs
 
@@ -25,17 +25,14 @@ def loops_of(folder, name, seed):
 
 def solve(data, driven, camera, loops, workers, say):
     """Both solutions of a drive, as plain arrays."""
-    row, start = {}, time.perf_counter()
+    start = time.perf_counter()
     with WholeDrive(data, driven, camera, workers=workers, folder='/dev/shm' if os.path.isdir('/dev/shm') else None, say=say) as whole:
-        plain = whole.solve(loops)
-        row['seconds'] = time.perf_counter()-start
-        start, bend = time.perf_counter(), Bend()
-        more = whole.solve(loops, start=plain.path, bend=bend)
-        row['seconds_bent'] = time.perf_counter()-start
+        best, plain, more = whole.checked(loops)
+    row = dict(seconds=time.perf_counter()-start, used=best is more, fall=1-more.photos/plain.photos, loops=len(loops), numbers=more.bent, leash=more.leash)
     for key, r in (('path', plain), ('bent', more)):
-        row.update({key: r.path, f'{key}_cost': r.cost, f'{key}_rounds': np.array(r.notes).reshape(-1, 3), f'{key}_change': largest_changes(r.path, driven),
-                    f'{key}_dropped': np.array([x[:2] for x in r.dropped], int).reshape(-1, 2)})
-    return dict(row, numbers=more.bent, terms=bend.mix @ more.bent, fall=1-more.cost/plain.cost, loops=len(loops))
+        row.update({key: r.path, f'{key}_cost': r.cost, f'{key}_photos': r.photos, f'{key}_rounds': np.array(r.notes).reshape(-1, 3),
+                    f'{key}_change': largest_changes(r.path, driven), f'{key}_dropped': np.array([x[:2] for x in r.dropped], int).reshape(-1, 2)})
+    return row
 
 
 def main(out, drives, loops, name, seed, workers=4):
@@ -52,7 +49,7 @@ def main(out, drives, loops, name, seed, workers=4):
     np.savez(new, **row)
     new.replace(file)
     print(f"done {name} {seed}{tag}: {row['loops']} loops, dropped {len(row['path_dropped'])} and {len(row['bent_dropped'])}, camera check lowers the error by "
-          f"{100*row['fall']:.2f}%, {row['seconds']:.0f}+{row['seconds_bent']:.0f} s")
+          f"{100*row['fall']:.2f}%, {row['seconds']:.0f} s")
 
 
 if __name__ == '__main__':

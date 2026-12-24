@@ -26,12 +26,14 @@ LEAST = 20  # patches that a keyframe needs for a link
 STEPS = 6  # of the solution of each patch
 TOGETHER = 8  # keyframes per job of a process
 LOOK_BACK = 3  # rounds that tell where the solution is heading
+LEASH = 1.  # px, freedom of each of the camera's numbers before the photos have told how much it needs
 
 # host: keyframe number. others: numbers of the keyframes that saw its patches. rest: their poses in the host's camera when
 # the link was made. A: how firmly, v: the pull, for moves of the others (turn, step, in their own axes) and the camera's
 # numbers. cost: of the patches. bent: the camera's numbers when the link was made.
 Link = namedtuple('Link', 'host others rest A v cost bent')
-Result = namedtuple('Result', 'path bent cost before notes loops dropped')
+# cost: all errors at the end, before: at the start. photos: those of the patches alone. leash: px, the freedom that each of the camera's numbers earned.
+Result = namedtuple('Result', 'path bent leash cost photos before notes loops dropped')
 
 
 @dataclass(frozen=True)
@@ -39,7 +41,7 @@ class Weights:
     patch: float = .2  # px, errors of a patch far above it count little. One judgement per patch, over all photos that saw it
     chain: tuple = .05, .3  # m, degrees: how far a step may leave the driven one. Holds the path together where few patches do
     loop: tuple = .05, .3  # m, degrees
-    bend: float = 1.  # px, expected size of each of the camera's numbers
+    clear: float = .01  # the camera's numbers are used only if the photo error falls by this part
     enough: float = .02  # m, finished when no pose moves further
     rounds: int = 12
     miss: float = .3  # m, loops missed by more are dropped, once
@@ -51,22 +53,48 @@ def _powers(low, high):
     return [(a, n-a) for n in range(low, high+1) for a in range(n, -1, -1)]
 
 
-class Bend:
-    """A smooth shift of the pixels, the same in every photo pair: polynomials up to degree 3 of the place in the photo.
+# Shapes of the errors that real cameras have. {(0 for x or 1 for y, power of x, power of y): factor}, places count from the photo's centre
+LENS = (
+    {(0, 3, 0): 1, (0, 1, 2): 1, (1, 2, 1): 1, (1, 0, 3): 1},  # bent, r^2 (x, y)
+    {(0, 5, 0): 1, (0, 3, 2): 2, (0, 1, 4): 1, (1, 4, 1): 1, (1, 2, 3): 2, (1, 0, 5): 1},  # bent mostly at the edge, r^4 (x, y)
+    {(0, 2, 0): 3, (0, 0, 2): 1, (1, 1, 1): 2}, {(0, 1, 1): 2, (1, 2, 0): 1, (1, 0, 2): 3})  # off-centre, two ways
+RIGHT = (
+    {(0, 0, 0): 1, (0, 2, 0): 1, (1, 1, 1): 1}, {(1, 0, 0): 1, (0, 1, 1): 1, (1, 0, 2): 1}, {(0, 0, 1): -1, (1, 1, 0): 1},  # turned, three ways
+    {(0, 0, 0): 1}, {(1, 0, 0): 1},  # shifted
+    {(0, 1, 0): 1, (1, 0, 1): 1}, {(0, 1, 0): 1, (1, 0, 1): -1}, {(0, 0, 1): 1, (1, 1, 0): 1})  # longer, stretched, slanted
+CENTRE = {(0, 2, 0): 1, (1, 1, 1): 1}, {(0, 1, 1): 1, (1, 0, 2): 1}  # what a moved centre in both photos looks like
 
-    The left camera keeps its centre, focal length and direction from the file, because a change of those looks like
-    another path. So do the two patterns that look like a moved centre in both photos. 32 numbers in px stay.
+
+class Bend:
+    """A smooth shift of the pixels, the same in every photo pair. 34 numbers in px, each for one shape.
+
+    First the shapes of LENS, in both photos alike and in opposite directions, then those of RIGHT, for the right camera only.
+    Then 18 for all other smooth shifts up to degree 3. The left camera keeps its centre, focal length and direction from the
+    file, because a change of those looks like another path. So do the two patterns of CENTRE.
     """
 
     def __init__(self):
-        self.terms = [(c, a, b) for c in (0, 1) for a, b in _powers(2, 3)]+[(c, a, b) for c in (2, 3) for a, b in _powers(0, 3)]
-        same = np.zeros((len(self.terms), 2))
-        for c in range(4):  # x^2, xy in both photos, and xy, y^2
-            for pattern, shift in enumerate(((1, 0), (0, 1))):
-                a, b = np.add(shift, (1, 0) if c % 2 == 0 else (0, 1))
-                same[self.terms.index((c, a, b)), pattern] = 1
-        self.mix = np.linalg.svd(same)[0][:, 2:]
+        low = [(c, a, b) for c in (0, 1) for a, b in _powers(2, 3)]+[(c, a, b) for c in (2, 3) for a, b in _powers(0, 3)]
+        self.terms = low+[(c, a, b) for c in range(4) for a, b in _powers(5, 5) if b % 2 == c % 2]
+        shapes = [self._column(s, sign) for s in LENS for sign in (1, -1)]+[self._column(s, 1, left=0) for s in RIGHT]
+        known = [self._column(s, 1) for s in CENTRE]+[s for s in shapes if not s[len(low):].any()]
+        base, rest = np.linalg.qr(np.stack(known, 1))[0], []
+        for _ in range(len(low)-len(known)):  # what the shapes leave over, always in the same order
+            free = np.eye(len(self.terms))[:, :len(low)]
+            free -= base @ (base.T @ free)
+            free = free[:, np.linalg.norm(free, axis=0).round(9).argmax()]
+            rest.append(free/np.linalg.norm(free))
+            base = np.c_[base, rest[-1]]
+        self.mix = np.stack(shapes+rest, 1)
         self.size = self.mix.shape[1]
+
+    def _column(self, shape, right, left=1):
+        out = np.zeros(len(self.terms))
+        for (c, a, b), s in shape.items():
+            if left:
+                out[self.terms.index((c, a, b))] = s
+            out[self.terms.index((c+2, a, b))] = s*right
+        return out/np.linalg.norm(out)
 
     def basis(self, pixels, camera):
         """n x 4 x size: how each number moves the four pixel values."""
@@ -198,6 +226,22 @@ def _host_links(job):
     return [x for x in (host_link(data, j, *rest) for j in hosts) if x]
 
 
+def earned(S, t, held, c2, rounds=300):
+    """How firmly each of the camera's numbers is held to zero, learnt from the photos themselves (empirical Bayes, MacKay's rule).
+
+    The photos alone ask for numbers x with S x = t. One they hardly ask for ends near zero, one they clearly ask for is free.
+    held: c2/leash^2, where to start from.
+    """
+    for _ in range(rounds):
+        V = np.linalg.inv(S+np.diag(held))
+        x, sure = V @ t, np.clip(1-held*np.diag(V), 1e-9, 1)
+        new = np.clip(c2*sure/np.maximum(x*x, 1e-12), 1e-4*c2, 1e4*c2)  # leash between .01 and 100 px
+        far, held = np.abs(np.log(new/held)).max(), new
+        if far < 1e-3:
+            break
+    return held
+
+
 def firm(old, new, motion, sizes, scale, K):
     """Link with a known motion from camera new to camera old, off by about sizes (m, degrees)."""
     A = np.zeros((6+K, 6+K))
@@ -263,23 +307,26 @@ class Links:
         H = sparse.bsr_matrix((blocks, self.column, self.row), shape=(6*self.count, 6*self.count)).tocsc()
         return H, border.reshape(6*self.count, K), corner, g.ravel(), side
 
-    def relax(self, P, bent, prior=0., steps=3, damping=0.):
-        """Poses that fit the links as they are. The first pose is held."""
+    def relax(self, P, bent, held=np.zeros(0), steps=3, damping=0., learn=0.):
+        """Poses that fit the links as they are. The first pose is held. held: how firmly each of the camera's numbers is held to
+        zero. learn: c2 of earned, to learn that as well. Returns poses, numbers, held."""
         for _ in range(steps):
             H, B, D, g, h = self.equations(P, bent)
             H, B, g = H[6:, 6:], B[6:], g[6:]
-            D, h = D+prior*np.eye(len(bent)), h-prior*bent
             solver = splu((H+sparse.diags(damping*H.diagonal()+1e-9)).tocsc(), permc_spec='MMD_AT_PLUS_A', diag_pivot_thresh=0.,
                           options=dict(SymmetricMode=True))
             y, change = solver.solve(g), np.zeros(len(bent))
             if len(bent):
                 X = solver.solve(B)
-                change = np.linalg.solve(D-B.T @ X+damping*np.diag(np.diag(D)), h-B.T @ y)
+                S, s = D-B.T @ X, h-B.T @ y  # what the photos ask for, with the path free to follow
+                if learn:
+                    held = earned((S+S.T)/2, s+S @ bent, held, learn)
+                change = np.linalg.solve(S+np.diag(held+damping*np.diag(D)), s-held*bent)
                 y -= X @ change
             P, bent = moved(P, np.r_[np.zeros(6), y]), bent+change
             if np.abs(y).max() < 3e-5 and np.abs(change).max(initial=0) < 1e-3:
                 break
-        return P, bent
+        return P, bent, held
 
 
 def difference(P, Q):
@@ -337,45 +384,51 @@ class WholeDrive:
             self.folder.cleanup()
 
     def measure(self, P, bent, bend, known):
-        """Links of all keyframes at these poses, with the known ones, and the total cost."""
+        """Links of all keyframes at these poses, with the known ones, the total cost, and that of the patches alone."""
         jobs = [(self.source, range(a, min(a+TOGETHER, len(P)-1)), P[a:a+TOGETHER+self.later], a, self.camera, self.weights.patch, bend, bent)
                 for a in range(0, len(P)-1, TOGETHER)]
         found = [x for part in (self.pool.map if self.pool else map)(_host_links, jobs) for x in part]
-        cost = sum(x.cost for x in found)+Links(known, len(P)).change(P, bent)+self._prior(bent)*float(bent @ bent)
-        return Links(found+known, len(P)), cost
+        photos = float(sum(x.cost for x in found))
+        return Links(found+known, len(P)), photos+Links(known, len(P)).change(P, bent), photos
 
-    def _prior(self, bent):
-        return (self.weights.patch/self.weights.bend)**2 if len(bent) else 0.
+    def checked(self, loops=()):
+        """Solved with the camera as its file says, and with its errors found as well. Returns the one to use, and both.
 
-    def solve(self, loops=(), start=None, bend=None, bent=None):
-        """loops: (new keyframe, old keyframe, motion new camera to old camera). bend: a Bend, to find the camera's numbers as well.
+        The camera's errors are used only if the photos then fit clearly better."""
+        plain = self.solve(loops)
+        more = self.solve(loops, start=plain.path, bend=Bend())
+        return more if more.photos < (1-self.weights.clear)*plain.photos else plain, plain, more
+
+    def solve(self, loops=(), start=None, bend=None):
+        """loops: (new keyframe, old keyframe, motion new camera to old camera). bend: a Bend, to find the camera's errors as well.
 
         Every patch is measured again at the new poses until no pose moves by more than weights.enough.
         """
-        loops, dropped = list(loops), []
-        P, bent, before, notes = np.array(self.driven if start is None else start, float), np.zeros(bend.size if bend else 0) if bent is None else bent, None, []
+        loops, dropped, before, notes = list(loops), [], None, []
+        P, bent = np.array(self.driven if start is None else start, float), np.zeros(bend.size if bend else 0)
+        held = np.full(len(bent), (self.weights.patch/LEASH)**2)
         while True:
-            P, bent, cost, first, more = self._solve(loops, P, bend, bent)
+            P, bent, held, cost, photos, first, more = self._solve(loops, P, bend, bent, held)
             before, notes = first if before is None else before, notes+more
             off = [np.linalg.norm((np.linalg.inv(M) @ np.linalg.inv(P[old]) @ P[new])[:3, 3]) for new, old, M in loops]
             bad = [x for x, far in zip(loops, off) if far > self.weights.miss]
             if dropped or not bad:
-                return Result(P, bent, cost, before, notes, loops, dropped)
+                return Result(P, bent, self.weights.patch/np.sqrt(held), cost, photos, before, notes, loops, dropped)
             dropped = bad
             loops = [x for x, far in zip(loops, off) if far <= self.weights.miss]
             self.say(f'{len(bad)} of {len(off)} loops missed by more than {self.weights.miss} m, dropped')
 
-    def _solve(self, loops, P, bend, bent):
-        w, K, prior = self.weights, len(bent), self._prior(bent)
+    def _solve(self, loops, P, bend, bent, held):
+        w, K, learn = self.weights, len(bent), self.weights.patch**2
         steps = np.linalg.inv(self.driven[:-1]) @ self.driven[1:]
         known = [firm(j, j+1, M, w.chain, w.patch, K) for j, M in enumerate(steps)]+[firm(old, new, M, w.loop, w.patch, K) for new, old, M in loops]
-        links, cost = self.measure(P, bent, bend, known)
+        links, cost, photos = self.measure(P, bent, bend, known)
         before, notes, past = cost, [], []
         if loops:  # poses first: the loops pull the path together
-            P, bent = links.relax(P, bent, prior, steps=8)
-            links, cost = self.measure(P, bent, bend, known)
+            P, bent, held = links.relax(P, bent, held, steps=8, learn=learn)
+            links, cost, photos = self.measure(P, bent, bend, known)
         for _ in range(w.rounds):
-            Q, new = links.relax(P, bent, prior)
+            Q, new, held = links.relax(P, bent, held, learn=learn)
             move, past = furthest(P, Q), past[-LOOK_BACK:]+[(Q, new, np.r_[difference(P, Q), new-bent])]
             for damping in (None, 0., 1e-2, 1., 1e2, 1e4):  # where the rounds are heading, else the plain round, else shorter steps
                 if damping is None:
@@ -383,19 +436,19 @@ class WholeDrive:
                         continue
                     X, more = ahead(past)
                 else:
-                    X, more = links.relax(P, bent, prior, steps=1, damping=damping) if damping else (Q, new)
+                    X, more = links.relax(P, bent, held, steps=1, damping=damping)[:2] if damping else (Q, new)
                     past = past[-1:]
-                trial, after = self.measure(X, more, bend, known)
-                if after <= cost*(1+1e-9):
+                trial, after, seen = self.measure(X, more, bend, known)
+                if after+held @ more**2 <= (cost+held @ bent**2)*(1+1e-9):
                     break
             else:
                 break
             notes.append((cost, after, move))
             self.say(f'cost {cost:.2f} -> {after:.2f}, furthest move of a plain round {move:.4f} m')
-            P, bent, links, cost = X, more, trial, after
+            P, bent, links, cost, photos = X, more, trial, after, seen
             if move < w.enough:
                 break
-        return P, bent, cost, before, notes
+        return P, bent, held, cost, photos, before, notes
 
 
 def largest_changes(P, driven):

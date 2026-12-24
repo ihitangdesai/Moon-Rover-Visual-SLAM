@@ -229,7 +229,7 @@ def report_whole(out, loops, drives, seeds=SEEDS):
                         before = g['after']
                 v.append(dict(seed=seed, driven=errors(d['final'], T, start(name)), before=errors(before, T, start(name)), after=errors(z['path'], T, start(name)),
                               bent=errors(z['bent'], T, start(name)), fall=float(z['fall']), change=z['path_change'].tolist(), bent_change=z['bent_change'].tolist(),
-                              loops=int(z['loops']), dropped=len(z['path_dropped']), seconds=float(z['seconds']), seconds_bent=float(z['seconds_bent'])))
+                              loops=int(z['loops']), dropped=len(z['path_dropped']), seconds=float(z['seconds']), used=bool(z['used'])))
         rows[name+tag] = v
         text = lambda k: ' -> '.join(f"{np.mean([r[w][k] for r in v]):.4f}" for w in ('before', 'after', 'bent'))
         print(f"{name+tag:12} pose graph -> whole drive -> with camera check | after the fit {text('fit')} | from photo {start(name)} {text('laid')} | end {text('end')} | over {SHORT} photos {text('short')}"

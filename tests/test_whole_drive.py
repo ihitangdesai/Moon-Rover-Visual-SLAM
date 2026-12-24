@@ -4,7 +4,7 @@ from unittest import mock
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from visual_slam.whole_drive import Bend, Weights, WholeDrive, ahead, difference, firm, furthest, host_link, largest_changes, moved
+from visual_slam.whole_drive import Bend, Weights, WholeDrive, ahead, difference, earned, firm, furthest, host_link, largest_changes, moved
 
 CAMERA = 600., (320., 240.), .3
 GAPS = 1, 2, 3, 6, 10
@@ -94,19 +94,35 @@ class LinkTests(unittest.TestCase):
         true = drive(5)
         self.assertIsNone(host_link(patches(true, each=15), 0, true, 0, CAMERA, .2))
 
+    def test_the_first_shape_is_a_bent_lens_and_the_ninth_a_turned_camera(self):
+        bend, q = Bend(), np.random.default_rng(5).uniform(0, 480, (50, 4))
+        B, places = bend.basis(q, CAMERA), [(q[:, k:k+2]-CAMERA[1])/CAMERA[0] for k in (0, 2)]
+        for s, p in enumerate(places):
+            shift = (p**2).sum(1)[:, None]*p
+            np.testing.assert_allclose(B[:, 2*s:2*s+2, 0]*np.sqrt(8), shift, atol=1e-12)
+        x, y = places[1].T
+        np.testing.assert_allclose(B[:, :, 8]*np.sqrt(3), np.c_[0*x, 0*x, 1+x*x, x*y], atol=1e-12)
+        self.assertEqual(np.linalg.matrix_rank(bend.mix), bend.size)
+
+    def test_a_number_earns_its_freedom(self):
+        S = np.diag([1e4, 1e4, 1e-3])  # two numbers that the photos see well, one that they hardly see
+        held = earned(S, S @ [2., .002, .1], np.full(3, .04), .04)
+        leash = .2/np.sqrt(held)
+        self.assertAlmostEqual(leash[0], 2, places=2)
+        self.assertLess(leash[1], .02)
+        self.assertLess(leash[2], .02)
+
     def test_the_bend_cannot_look_like_a_moved_centre(self):
         """A path with the centre moved in both photos changes all four pixels alike, with x and y. No number may do that."""
         bend, rng = Bend(), np.random.default_rng(0)
-        self.assertEqual(bend.size, 32)
+        self.assertEqual(bend.size, 34)
         q = np.c_[rng.uniform(0, 640, (200, 1)), rng.uniform(0, 480, (200, 1)), rng.uniform(0, 640, (200, 1)), rng.uniform(0, 480, (200, 1))]
         x, y = np.c_[q[:, 0], q[:, 2]]/600-320/600, np.c_[q[:, 1], q[:, 3]]/600-240/600
-        whole = np.c_[bend.mix]
         for pattern in (dict(x=x*x, y=x*y), dict(x=x*y, y=y*y)):
             want = np.stack([pattern['x'][:, 0], pattern['y'][:, 0], pattern['x'][:, 1], pattern['y'][:, 1]], 1).ravel()
-            B = bend.basis(q, CAMERA).reshape(-1, 32)
+            B = bend.basis(q, CAMERA).reshape(-1, 34)
             left = want-B @ np.linalg.lstsq(B, want, rcond=None)[0]
-            self.assertGreater(np.linalg.norm(left), .2*np.linalg.norm(want))
-        np.testing.assert_allclose(whole.T @ whole, np.eye(32), atol=1e-12)
+            self.assertGreater(np.linalg.norm(left), .1*np.linalg.norm(want))
 
 
 class AheadTests(unittest.TestCase):
@@ -192,17 +208,26 @@ class DriveTests(unittest.TestCase):
         self.assertLess(degrees, 1.)
 
     def test_a_bent_camera_is_noticed_and_its_path_repaired(self):
-        true, bend, rng = drive(60, turn=3.), Bend(), np.random.default_rng(3)
-        bent = rng.normal(0, 1., bend.size)
-        got = {}
-        for name, b in (('clean', None), ('bent', bent)):
-            with WholeDrive(patches(true, noise=.05, bent=b), true, CAMERA) as whole:
-                plain = whole.solve()
-                got[name] = plain, whole.solve(start=plain.path, bend=bend)
-        fall = {k: 1-b.cost/a.cost for k, (a, b) in got.items()}
-        self.assertLess(fall['clean'], .01)
-        self.assertGreater(fall['bent'], .1)
-        self.assertLess(off(got['bent'][1].path, true).max(), .25*off(got['bent'][0].path, true).max())
+        true, bend = drive(60, turn=3.), Bend()
+        anything = np.random.default_rng(3).normal(0, 1., bend.size)
+        lens, turned = np.eye(bend.size)[0]*6, np.eye(bend.size)[8]*1.5
+        for bent, count in ((None, 0), (lens, 1), (turned, 1), (anything, None)):
+            with WholeDrive(patches(true, noise=.05, bent=bent), true, CAMERA) as whole:
+                best, plain, more = whole.checked()
+            if not count:
+                free = more.leash > .05
+            if bent is None:
+                self.assertIs(best, plain)
+                self.assertLess(1-more.photos/plain.photos, .002)
+                self.assertLess(off(more.path, true).max(), 1.5*off(plain.path, true).max()+.001)
+                self.assertLess(free.sum(), 4)
+                continue
+            self.assertIs(best, more)
+            self.assertLess(off(more.path, true).max(), .15*off(plain.path, true).max())
+            if count:  # one error put in: that number is found, the others stay out of it
+                np.testing.assert_allclose(more.bent, bent, atol=.1*bent.max())  # so short a drive tells it to 7%
+                self.assertGreater(more.leash[bent > 0], 1.)
+                self.assertLess(np.median(more.leash), .05)
 
     def test_a_known_motion_pulls_with_its_own_strength(self):
         link = firm(3, 9, np.eye(4), (.1, 2.), .2, 0)
