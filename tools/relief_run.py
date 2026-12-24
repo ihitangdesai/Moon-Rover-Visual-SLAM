@@ -130,7 +130,8 @@ def find_motions(r, first, last):
                 same_code(r.motion(k), z, made)
         else:
             todo.append(k)
-    r.motion(0).parent.mkdir(parents=True, exist_ok=True)
+    for k in todo:
+        r.motion(k).parent.mkdir(parents=True, exist_ok=True)
     cv.setNumThreads(1)
     vo = estimator(2, r.cameras, every=1)
     core, blank = vo.core, [np.broadcast_to(np.uint8(0), r.photo(0)[0].shape)]*2
