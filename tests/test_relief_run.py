@@ -33,6 +33,25 @@ class ReliefRunTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 run.allowed(out, 'Moon_6')
 
+    def test_photos_are_read_whole_or_not_at_all(self):
+        with TemporaryDirectory() as folder, patch.object(run.time, 'sleep') as wait:
+            file, photo = Path(folder)/'photo.png', np.random.default_rng(0).integers(0, 255, (40, 60), np.uint8)
+            run.cv.imwrite(str(file), photo)
+            whole, short = file.read_bytes(), OSError(12, 'Cannot allocate memory')
+            with patch.object(Path, 'read_bytes', side_effect=[short, short, whole]):
+                np.testing.assert_array_equal(run.read(file), photo)
+            self.assertEqual(wait.call_count, 2)
+            with patch.object(Path, 'read_bytes', side_effect=short), self.assertRaises(OSError):
+                run.read(file, 3)
+            for part in (b'', whole[:len(whole)//2]):
+                file.write_bytes(part)
+                with self.assertRaises(ValueError):
+                    run.read(str(file))
+            wait.reset_mock()
+            with self.assertRaises(FileNotFoundError):
+                run.read(Path(folder)/'none.png')
+            wait.assert_not_called()
+
     def test_freeze_needs_a_passed_report_of_the_same_code(self):
         with TemporaryDirectory() as out:
             file = Path(out)/'report_used.json'

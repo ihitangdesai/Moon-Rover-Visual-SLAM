@@ -198,7 +198,7 @@ class LinkTests(unittest.TestCase):
         q, numbers = rng.uniform(0, 640, (100, 4)), rng.normal(0, 1, 34)
         more = fine.taken_over(numbers)
         np.testing.assert_allclose(fine.basis(q, CAMERA) @ more, coarse.basis(q, CAMERA) @ numbers, atol=1e-12)
-        np.testing.assert_allclose(fine.taken_over(more), more, atol=1e-12)
+        self.assertIs(fine.taken_over(more), more)  # so an interrupted run goes on exactly as it would have
         self.assertEqual([Bend.of(x).size for x in (numbers, more)], [34, 56])
         self.assertEqual(np.linalg.matrix_rank(fine.mix), 56)
         for k, sign in ((-2, 1), (-1, -1)):  # the last two are the third power of r^2, in both photos alike and in opposite directions

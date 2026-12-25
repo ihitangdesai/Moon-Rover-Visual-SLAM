@@ -61,6 +61,23 @@ def allowed(out, name):
         raise SystemExit('The code changed after the freeze')
 
 
+def read(file, tries=30):
+    """A grey photo. While the computer is short of memory, Linux cannot read from a Windows disk, so it is tried again for half a minute. np.fromfile
+    would not tell, and cv.imread asks for small pieces, which is 6 times slower there."""
+    for left in reversed(range(tries)):
+        try:
+            data = Path(file).read_bytes()
+            break
+        except OSError as problem:
+            if not left or isinstance(problem, FileNotFoundError):
+                raise
+            time.sleep(1)
+    photo = cv.imdecode(np.frombuffer(data, np.uint8), cv.IMREAD_GRAYSCALE) if data else None
+    if photo is None:
+        raise ValueError(f'{file} is not a whole photo')
+    return photo
+
+
 class Route:
     """Key photos of one drive and what is stored about them."""
 
@@ -88,7 +105,7 @@ class Route:
         self.count = len(self.files)
 
     def photo(self, k):
-        return [cv.imdecode(np.fromfile(f, np.uint8), cv.IMREAD_GRAYSCALE) for f in self.files[k]]  # imread asks for small pieces. From a Windows disk that is 6 times slower
+        return [read(f) for f in self.files[k]]
 
     def features(self, k):
         """File with ASIFT's features of a key photo, saved for the loop closure study, stage 1 or the final test."""

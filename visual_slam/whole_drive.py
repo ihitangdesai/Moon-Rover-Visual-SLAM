@@ -111,7 +111,9 @@ class Bend:
         return next(bend for bend in map(cls, (False, True)) if bend.size == len(numbers))
 
     def taken_over(self, numbers):
-        """The shift that a coarser one has found, in the numbers of this one."""
+        """The shift that a coarser one has found, in the numbers of this one. Its own numbers stay as they are, to the last digit."""
+        if len(numbers) == self.size:
+            return numbers
         old = Bend.of(numbers)
         known = dict(zip(old.terms, old.mix @ numbers))
         return np.linalg.lstsq(self.mix, [known.get(term, 0.) for term in self.terms], rcond=None)[0]
