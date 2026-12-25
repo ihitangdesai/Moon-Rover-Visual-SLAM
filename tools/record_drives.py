@@ -28,7 +28,7 @@ import numpy as np
 from tools import relief_run
 from tools.live_view import LUSNAR
 from visual_slam.drive_record import DriveRecord
-from visual_slam.key_photos import ENOUGH, Follower
+from visual_slam.key_photos import ENOUGH, SURE, Follower
 from visual_slam.relief import ReliefWindow, prepare
 
 RESULTS = Path('/mnt/e/LuSNAR_results')
@@ -145,6 +145,15 @@ class Route(relief_run.Route):
         if self.bent:
             pair = [cv.remap(x, at, None, cv.INTER_LANCZOS4, borderMode=cv.BORDER_REPLICATE) for x, at in zip(pair, self.bent)]
         return pair
+
+    def followed(self, k):
+        """Motion from key photo k to the one before, as its patches tell, or None if too few were found. Asked for only where ASIFT finds none."""
+        a, b = self.keys[k-1:k+1]
+        pair = self.any_photo(a)
+        follower = Follower(self.camera, prepare(*pair), pair[0])
+        for n in range(a+1, b+1):
+            motion, share = follower.look(*self.any_photo(n))
+        return motion if share >= SURE else None
 
     def features(self, k):
         if self.keys is not None:
@@ -309,6 +318,9 @@ def drive(r, file, seed, live='', dense=False):
             if k:
                 with np.load(r.motion(k)) as z:
                     T, used = (z[n] if n in z.files else None for n in (f'T{seed}', f'used{seed}'))
+                if T is None and r.keys is not None:  # as KeyframeStereoVO does
+                    T, used = r.followed(k), np.zeros((0, 8))
+                    print('no motion from ASIFT at key photo', k, 'and none from the patches' if T is None else 'but from the patches', flush=True)
                 if T is None:
                     lost = k
                     break

@@ -16,7 +16,7 @@ import numpy as np
 
 from visual_slam.drive_closer import DriveCloser
 from visual_slam.geometry import convert_increment
-from visual_slam.key_photos import ENOUGH, Follower
+from visual_slam.key_photos import ENOUGH, SURE, Follower
 from visual_slam.loop_closer import FURTHEST, LoopCloser
 from visual_slam.relief import ReliefWindow, prepare
 from visual_slam.stereo_motion import refine
@@ -108,6 +108,7 @@ class KeyframeStereoVO:
         self.loops = LoopCloser(self, **loops) if loops else None
         self.whole = DriveCloser(self, **whole) if whole else None
         self.choose, self.follower, self.step = choose, None, np.eye(4)  # the follower of the last keyframe, and the last motion between two photos
+        self.known = None  # what it says about a photo that becomes the next keyframe, if ASIFT finds no motion there
         if choose:  # keyframes may then lie further apart than usual. A car's points were limited to 2 m, which leaves almost none
             self.core.adaptive_params.params[LIMIT] = FURTHEST
 
@@ -245,6 +246,7 @@ class KeyframeStereoVO:
         T, share = self.follower.look(left, right)
         self.step = self.follower.step
         if share < ENOUGH:
+            self.known = (T, share, round(share*self.follower.good.sum())) if share >= SURE else None
             return None
         now = dict(id=frame_id, time=timestamp_ns, images=(left, right), features=None, matches=None, points=None,
                    pose=key['pose'] @ convert_increment(T, self.core.T_output_F), camera=key['camera'] @ T)
@@ -265,7 +267,7 @@ class KeyframeStereoVO:
         if left.dtype != np.uint8 or left.shape != right.shape or (
                 last is not None and left.shape != last['images'][0].shape):
             raise ValueError('Expected equally sized 8-bit rectified images')
-        start = time.perf_counter()
+        start, self.known = time.perf_counter(), None
         if self.choose and key is not None:
             followed = self._follow(frame_id, timestamp_ns, left, right, start)
             if followed:
@@ -294,13 +296,18 @@ class KeyframeStereoVO:
         stages['matching'] = time.perf_counter()-mark
         mark = time.perf_counter()
         T, support, reason = self._motion(key, now, temporal)
-        if T is None and last is not key:
+        used, method = core.used, 'PnP+RANSAC'
+        if T is None and self.known is not None:  # the patches of the last keyframe were followed all the way
+            (T, share, count), used, method = self.known, np.zeros((0, 8)), 'Ground patches at a keyframe'
+            support = dict(refined=True, recovered=False, num_inliers=count, inlier_ratio=share, reprojection_error=None)
+        elif T is None and last is not key:
             if last['features'] is None:  # only followed so far
                 known = last['pose'], last['camera']
                 last.update(self._measure(last['id'], last['time'], *last['images'], core.extract_pair(list(last['images']))))
                 last['pose'], last['camera'] = known
             key = last
             T, support, reason = self._motion(key, now, core.temporal(key['features'][0], features[0], self.seed))
+            used = core.used
         stages['motion'] = time.perf_counter()-mark
         self.previous, reported = now, last['pose']
         if T is None:
@@ -324,9 +331,9 @@ class KeyframeStereoVO:
         if self.window and self.count % self.every == 0:
             mark = time.perf_counter()
             if self.relief:
-                self._refine_relief(key, now, T, core.used, view.result())
+                self._refine_relief(key, now, T, used, view.result())
             else:
-                self._refine_window(key, now, T, core.used)
+                self._refine_window(key, now, T, used)
                 reported = last['pose']  # may have moved just now if every photo is a keyframe
             stages['window'] = time.perf_counter()-mark
             if self.loops:
@@ -343,6 +350,6 @@ class KeyframeStereoVO:
         self.key = now if self.count % self.every == 0 else key
         return PoseEstimate(
             frame_id, timestamp_ns, 'TRACKING', now['pose'].copy(), np.linalg.inv(reported) @ now['pose'], self.segment,
-            'PnP+RANSAC, refined' if support['refined'] else 'PnP+RANSAC', support['recovered'],
+            f'{method}, refined' if support['refined'] else method, support['recovered'],
             support['num_inliers'], support['inlier_ratio'], support['reprojection_error'],
             latency_s=time.perf_counter()-start, stages=stages, source_id=source, corrected=self._corrected(now))

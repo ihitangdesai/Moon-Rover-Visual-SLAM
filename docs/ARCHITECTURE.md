@@ -47,7 +47,7 @@ Being tested in stages, off by default: `KeyframeStereoVO(window=5, relief=True,
    With a wrong calibration the patches were looked for in slightly wrong places. So `second_look.py` then straightens the photos, measures every patch again and solves again, until the path stays.
    With the keyframes of `key_photos.py` all photos take part in this, each with its own patches and its own pose, also when the camera is right. Of a slow rover or a fast camera only 8 per keyframe, evenly spread, because the others show the same. Two things are then different. A patch counts as much as it shows: one seen often says more, and many patches are not surer than their photos. And the loops decide the scale of all angles: a focal length that is slightly wrong in the camera file makes every turn a little too large or too small, which the patches cannot tell. So the drive is solved without loops, each loop votes for the scale at which it would close, and the middle vote counts. A wrong loop closes at none and votes for no change.
    So far only `tools/look_again.py` does this, the pipeline not yet.
-4. `key_photos.py`, with `choose=True`: a photo becomes a keyframe when less than 35% of the last keyframe's patches are found in it. The photos between are followed with the patches alone, without ASIFT.
+4. `key_photos.py`, with `choose=True`: a photo becomes a keyframe when less than 35% of the last keyframe's patches are found in it. The photos between are followed with the patches alone, without ASIFT. If ASIFT finds no motion to a new keyframe, but the patches were followed all the way, their motion counts.
 
 The lengths in the settings fit a car and a rover. For a small robot that sees the ground nearer than 1.5 m they shrink in proportion.
 

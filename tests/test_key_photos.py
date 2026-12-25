@@ -122,6 +122,13 @@ class PipelineTests(unittest.TestCase):
             np.testing.assert_allclose(again.push(k, k, *photos[k]).pose, given[k].pose, atol=1e-9)
         for a, b in zip(got.values(), again.finish().values()):
             np.testing.assert_allclose(a, b, atol=1e-9)
+        blind, asift = self.moon(every=1, relief=True, choose=True), []  # ASIFT finds no motion at the third keyframe, the patches do
+        real = blind._motion
+        blind._motion = lambda *a: asift.append(a) or ((None, None, 'too few points') if len(asift) == 2 else real(*a))
+        seen = [blind.push(k, k, *photos[k]) for k in range(keys[3]+1)]
+        self.assertEqual([e.frame_id for e in seen if e.method == 'Ground patches at a keyframe, refined'], [keys[2]])
+        self.assertEqual((len(asift), {e.state for e in seen}), (3, {'INITIAL', 'TRACKING'}))
+        self.assertLess(max(np.linalg.norm(e.pose[:3, 3]-P[:3, 3]) for e, P in zip(seen, true)), .02)
         with self.assertRaises(ValueError):
             self.moon(every=2, relief=True, choose=True)
         self.assertEqual(vo.core.adaptive_params.params[LIMIT], 30000)  # a car drives further between two such keyframes than the usual limit allows

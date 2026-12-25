@@ -82,6 +82,7 @@ class PickedPhotoTests(unittest.TestCase):
         for n in range(24):
             self.assertAlmostEqual(motions[n][0, 3], (x[n]-x[key[n]])*.31/38, delta=.001)
         r = Route('Moon_2_rule')
+        self.assertAlmostEqual(r.followed(1)[0, 3], (x[keys[1]]-x[0])*.31/38, delta=.001)  # where ASIFT finds no motion
         self.assertEqual((r.count, r.times), (len(keys), [1000+n for n in keys]))
         right = cv.imread(str(self.root/f'lusnar/Moon_2/image0/color/{1000+keys[1]}.png'), 0)
         np.testing.assert_array_equal(r.photo(1)[0], right)
