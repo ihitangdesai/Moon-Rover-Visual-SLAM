@@ -9,6 +9,7 @@ lidar and depth stay unused, because the project has a stereo camera only. truth
 import sqlite3
 import struct
 import sys
+import threading
 from pathlib import Path
 
 import cv2 as cv
@@ -120,7 +121,8 @@ class Recording:
     """Photo pairs of a bag in order of time. camera: (f in px, (cx, cy) in px, distance between the cameras in m)."""
 
     def __init__(self, bag, index=None):
-        self.bag = sqlite3.connect(f'file:{Path(bag).resolve()}?mode=ro', uri=True)
+        self.bag = sqlite3.connect(f'file:{Path(bag).resolve()}?mode=ro', uri=True, check_same_thread=False)  # photos are read ahead by another thread
+        self.one = threading.Lock()  # at a time
         if index and Path(index).exists():
             with np.load(index) as z:
                 self.pairs, self.times = z['pairs'], z['times']
@@ -147,7 +149,8 @@ class Recording:
             return Message(data.read(12)).time()
 
     def _data(self, i):
-        return self.bag.execute('SELECT data FROM messages WHERE id = ?', (i,)).fetchone()[0]
+        with self.one:
+            return self.bag.execute('SELECT data FROM messages WHERE id = ?', (i,)).fetchone()[0]
 
     def photos(self, n):
         """Left and right grey photo of pair n."""

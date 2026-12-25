@@ -2,6 +2,7 @@ import sqlite3
 import struct
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -75,6 +76,9 @@ class MoonLabTests(unittest.TestCase):
             np.testing.assert_allclose(np.r_[r.camera[0], r.camera[1], r.camera[2]], [260, 15, 10, .12])
             for k in range(3):
                 np.testing.assert_array_equal(r.photos(k), self.photos[k])
+            with ThreadPoolExecutor(2) as others:  # a drive reads its photos ahead
+                for k, got in enumerate(others.map(r.photos, [0, 1, 2]*20)):
+                    np.testing.assert_array_equal(got, self.photos[k % 3])
 
     def test_the_true_path_comes_in_order_of_time(self):
         times, poses = truth(self.bag)
