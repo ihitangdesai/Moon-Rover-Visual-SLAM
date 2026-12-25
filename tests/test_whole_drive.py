@@ -10,6 +10,7 @@ from unittest import mock
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from visual_slam import whole_drive
 from visual_slam.whole_drive import Angles, Bend, Weights, WholeDrive, ahead, difference, earned, firm, furthest, host_link, largest_changes, moved, scaled
 
 CAMERA = 600., (320., 240.), .3
@@ -128,6 +129,28 @@ class LinkTests(unittest.TestCase):
         self.assertGreater(few_shared, few)
         self.assertGreater(many_shared, .05)
         self.assertLess(many_shared, .06)
+
+    def test_what_they_share_never_runs_away(self):
+        """Ten patches close together in one far photo, six of them wrong. Full steps used to go back and forth there for ever."""
+        true, together = drive(12), whole_drive._together
+        for seed in (24, 37, 174, 232):
+            data, rng, left = patches(true, noise=.05, seed=seed, each=300), np.random.default_rng(seed), []
+            rows = np.arange(len(data['gap']))
+            far = rows[:data['v0'][1]][data['gap'][:data['v0'][1]] == 6]
+            at = data['pix'][far][:, :2]
+            far = far[np.argsort(np.linalg.norm(at-at[rng.integers(len(at))], axis=1))]
+            data['pix'][rng.permutation(far[:10])[:6]] += rng.normal(0, .8, (6, 4))
+            keep = ~np.isin(rows, far[10:])
+            data.update({name: data[name][keep] for name in ('gap', 'idx', 'pix')}, v0=np.r_[0, np.cumsum(keep)][data['v0']])
+
+            def watch(A, v, cost, hold, extra):
+                pull = v[:len(hold)]-hold*extra
+                left.append(pull @ np.linalg.solve(A[:len(hold), :len(hold)]+np.diag(hold), pull))  # what another step could still gain
+                return together(A, v, cost, hold, extra)
+
+            with mock.patch.object(whole_drive, '_together', watch):
+                host_link(data, 0, shaken(true, .01, .002), 0, CAMERA, .2, noise=(.065, 2.5, .04, .05))
+            self.assertLess(left[0], .01)
 
     def test_the_say_of_the_patches_can_be_cut(self):
         true = drive(12)

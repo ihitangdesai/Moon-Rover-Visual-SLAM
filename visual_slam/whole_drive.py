@@ -27,7 +27,7 @@ from visual_slam.drive_record import apart
 STORED = 'own', 'gap', 'idx', 'pix', 'p0', 'v0'  # what is needed from DriveRecord.arrays()
 LEAST = 20  # patches that a keyframe needs for a link
 STEPS = 6  # of the solution of each patch
-SHARED = 5  # of the solution of what all patches of a photo have wrong together, at most
+SHARED = 40  # of the solution of what all patches of a photo have wrong together, at most. Nearly always 3 are enough
 TOGETHER = 8  # keyframes per job of a process
 LOOK_BACK = 3  # rounds that tell where the solution is heading
 LEASH = 1.  # px, freedom of each of the camera's numbers before the photos have told how much it needs
@@ -261,17 +261,25 @@ def condense(own, view, idx, pix, W, camera, scale, bend=None, bent=np.zeros(0),
         return solved(x, W, K)[:3]
     away = f*b/np.array([max(np.median((seen[:, 0]-seen[:, 2])[k == a]), .05) for a in range(m)])  # m to the patches, as each later pair shows them
     hold = noise[3]*c2*(f/noise[2])**2*np.c_[np.ones((m, 3)), np.repeat(away[:, None]**-2, 3, 1)].ravel()
-    extra, shifted = np.zeros(6*m), W
+    place = lambda extra: np.linalg.inv(moved(np.linalg.inv(W), extra)) if extra.any() else W
+    extra, best, shorter = np.zeros(6*m), None, 0
     for _ in range(SHARED):  # what all patches of a later photo have wrong together, solved with the patches
-        A, v, _, x, less = solved(x, shifted, 0)
+        A, v, cost, there, less = solved(x, place(extra), 0)
+        cost += extra @ (hold*extra)
+        if best is None or cost <= best[0]*(1+1e-12):
+            best, x, shorter = (cost, extra, A, v-hold*extra, less), there, 0
+        else:  # the last step went too far
+            shorter = shorter+1 if near or shorter else 2
+        _, last, A, pull, less = best
         exact = A-less+np.diag(hold)
-        near = extra.any() and np.linalg.eigvalsh(exact/np.sqrt(np.outer(hold, hold)))[0] > .1  # the exact curvature is for the last part of the way
-        step = np.linalg.solve(exact if near else A+np.diag(hold), v-hold*extra)
-        extra += step
-        shifted = np.linalg.inv(moved(np.linalg.inv(W), extra))
+        near = not shorter and last.any() and np.linalg.eigvalsh(exact/np.sqrt(np.outer(hold, hold)))[0] > .1  # the exact curvature is for the last part of the way
+        step = np.linalg.solve(exact if near else A+np.diag(hold), pull)/2**max(shorter-1, 0)
+        extra = last+step
         if (step**2*hold).max() < 1e-4*noise[3]*c2:  # a hundredth of what they are usually off
             break
-    return _together(*solved(x, shifted, K)[:3], hold, extra)
+    else:
+        extra = best[1]
+    return _together(*solved(x, place(extra), K)[:3], hold, extra)
 
 
 def host_link(data, j, poses, first, camera, scale, bend=None, bent=np.zeros(0), noise=()):
