@@ -8,7 +8,8 @@ the last look, and look_paths, look_numbers and look_seconds tell about every lo
 
 With the rule's key photos every drive is looked at again, and all its photos take part, but at most CROWD per key photo (key_photos.py). The
 poses of all photos then stand in `all`, and look_paths tells about all photos, too: those that did not take part keep their motion to the
-last one that did. look_angles: part by which the loops found the scale of all angles off, after each look.
+last one that did. look_angles: part by which the loops found the scale of all angles off, after each look. The camera's numbers are then those of
+a fine Bend, also for the first look.
 """
 import os
 import sys
@@ -22,7 +23,7 @@ from tools.solve_drives import loops_of, solution
 from visual_slam.drive_record import unit
 from visual_slam.key_photos import at_photos, from_last, taking_part
 from visual_slam.second_look import again
-from visual_slam.whole_drive import Weights
+from visual_slam.whole_drive import Bend, Weights
 
 
 def main(out, first, drives, loops, name, seed, workers=4):
@@ -50,6 +51,8 @@ def main(out, first, drives, loops, name, seed, workers=4):
         else:
             first = row[best]
         if 'look_paths' not in row:
+            if r.keys and wrong:
+                row['numbers'] = Bend(fine=True).taken_over(row['numbers'])
             row.update(look_paths=first[None], look_numbers=row['numbers'][None], look_seconds=row['seconds'][None], stays=False, **dict(look_angles=np.zeros(1)) if r.keys else {})
         if r.keys:
             more['angles'] = float(row['look_angles'][-1])

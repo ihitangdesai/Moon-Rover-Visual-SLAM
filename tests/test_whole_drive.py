@@ -38,7 +38,7 @@ def project(X, P, camera=CAMERA):
 def patches(P, noise=0., bent=None, wrong=0., each=60, seed=1, blind=()):
     """What a recorder would keep of this drive. wrong: share of patches found at a wrong place. blind: steps across which nothing is found."""
     rng, own, gap, idx, pix, p0, v0 = np.random.default_rng(seed), [], [], [], [], [0], [0]
-    bend = Bend()
+    bend = None if bent is None else Bend.of(bent)
     shift = lambda q: q if bent is None else q+bend.basis(q, CAMERA) @ bent
     for j in range(len(P)):
         at = np.c_[rng.uniform(20, 620, each), rng.uniform(150, 470, each)]
@@ -183,15 +183,28 @@ class LinkTests(unittest.TestCase):
 
     def test_the_bend_cannot_look_like_a_moved_centre(self):
         """A path with the centre moved in both photos changes all four pixels alike, with x and y. No number may do that."""
-        bend, rng = Bend(), np.random.default_rng(0)
-        self.assertEqual(bend.size, 34)
+        rng = np.random.default_rng(0)
         q = np.c_[rng.uniform(0, 640, (200, 1)), rng.uniform(0, 480, (200, 1)), rng.uniform(0, 640, (200, 1)), rng.uniform(0, 480, (200, 1))]
         x, y = np.c_[q[:, 0], q[:, 2]]/600-320/600, np.c_[q[:, 1], q[:, 3]]/600-240/600
         for pattern in (dict(x=x*x, y=x*y), dict(x=x*y, y=y*y)):
             want = np.stack([pattern['x'][:, 0], pattern['y'][:, 0], pattern['x'][:, 1], pattern['y'][:, 1]], 1).ravel()
-            B = bend.basis(q, CAMERA).reshape(-1, 34)
-            left = want-B @ np.linalg.lstsq(B, want, rcond=None)[0]
-            self.assertGreater(np.linalg.norm(left), .1*np.linalg.norm(want))
+            for fine, size, share in ((False, 34, .1), (True, 56, .03)):  # hundreds of thousands of patches feel such a share
+                B = Bend(fine).basis(q, CAMERA).reshape(-1, size)
+                left = want-B @ np.linalg.lstsq(B, want, rcond=None)[0]
+                self.assertGreater(np.linalg.norm(left), share*np.linalg.norm(want))
+
+    def test_the_fine_shapes_can_do_all_that_the_others_can(self):
+        coarse, fine, rng = Bend(), Bend(fine=True), np.random.default_rng(6)
+        q, numbers = rng.uniform(0, 640, (100, 4)), rng.normal(0, 1, 34)
+        more = fine.taken_over(numbers)
+        np.testing.assert_allclose(fine.basis(q, CAMERA) @ more, coarse.basis(q, CAMERA) @ numbers, atol=1e-12)
+        np.testing.assert_allclose(fine.taken_over(more), more, atol=1e-12)
+        self.assertEqual([Bend.of(x).size for x in (numbers, more)], [34, 56])
+        self.assertEqual(np.linalg.matrix_rank(fine.mix), 56)
+        for k, sign in ((-2, 1), (-1, -1)):  # the last two are the third power of r^2, in both photos alike and in opposite directions
+            for side, s in ((0, 1), (1, sign)):
+                p = (q[:, 2*side:2*side+2]-CAMERA[1])/CAMERA[0]
+                np.testing.assert_allclose(fine.basis(q, CAMERA)[:, 2*side:2*side+2, k]*np.sqrt(80), s*(p**2).sum(1)[:, None]**3*p, atol=1e-12)
 
 
 class AheadTests(unittest.TestCase):
@@ -369,6 +382,19 @@ time.sleep(60)"""
                 np.testing.assert_allclose(more.bent, bent, atol=.1*bent.max())  # so short a drive tells it to 7%
                 self.assertGreater(more.leash[bent > 0], 1.)
                 self.assertLess(np.median(more.leash), .05)
+
+    def test_what_the_coarse_shapes_cannot_describe_looks_like_another_path(self):
+        """An error of degree 4, as KITTI's lenses have. The coarse shapes make the path worse than the camera's file does. The fine ones find it."""
+        true, fine, bent = drive(60, turn=3.), Bend(fine=True), np.zeros(56)
+        fourth = 16+np.argmax(fine.mix[fine.terms.index((2, 4, 0)), 16:54])
+        q = np.random.default_rng(1).uniform((20, 150, 20, 150), (620, 470, 620, 470), (500, 4))
+        bent[fourth] = 2/np.sqrt((fine.basis(q, CAMERA)[:, :, fourth]**2).sum(1).mean())  # px, on average over the photo
+        data, wrong = patches(true, noise=.05, bent=bent), []
+        for start in (None, np.zeros(34), np.zeros(56)):
+            with WholeDrive(data, true, CAMERA) as whole:
+                wrong.append(off(whole.solve(bend=None if start is None else Bend.of(start), bent=start).path, true).max())
+        self.assertGreater(wrong[1], 2*wrong[0])
+        self.assertLess(wrong[2], .15*wrong[0])
 
     def test_loops_tell_the_scale_of_all_angles(self):
         """The file's focal length is wrong. The patches hardly mind, and one loop after a full circle is enough. False loops change nothing."""

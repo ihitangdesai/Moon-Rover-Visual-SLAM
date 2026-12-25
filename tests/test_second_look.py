@@ -163,6 +163,27 @@ class SecondLookTests(unittest.TestCase):
             self.assertEqual(next(again(far, None, CAMERA, None, keys=[0, 4, 8], angles=.002))[0].angles, .002)
             self.assertEqual(measured.call_args.args[2], scaled(CAMERA, .002))
 
+    def test_with_all_photos_the_camera_gets_the_fine_shapes(self):
+        """They start with what the first look has found."""
+        found, asked = numbers('lens'), []
+
+        class Whole:
+            __init__, __enter__, __exit__ = lambda self, *_: None, lambda self: self, lambda self, *_: None
+
+            def solve(self, loops, start, bend, bent):
+                asked.append((bend, bent))
+                return Result(start, bent, None, 0., 0., 0., [], loops, [])
+        far, seen = np.repeat(np.eye(4)[None], 9, 0), np.random.default_rng(0).uniform(100, 400, (50, 4))
+        far[:, 2, 3] = np.arange(9)*10
+        with mock.patch.object(second_look, 'WholeDrive', Whole), mock.patch.object(second_look, 'measure', return_value=dict(pix=[])) as measured:
+            for start in (found, Bend(fine=True).taken_over(found)):  # the second one: an interrupted run goes on
+                list(again(far, start, CAMERA, None, keys=[0, 4, 8]))
+                bend, bent = asked[-1]
+                self.assertEqual((bend.size, len(bent), len(measured.call_args.args[3])), (56, 56, 56))
+                np.testing.assert_allclose(bend.basis(seen, CAMERA) @ bent, Bend().basis(seen, CAMERA) @ found, atol=1e-9)
+            list(again(far, found, CAMERA, None))  # only key photos
+        self.assertEqual((asked[-1][0].size, asked[-1][1] is found), (34, True))
+
     def test_a_drive_with_a_right_camera_is_not_looked_at_again(self):
         path, data = record()
         with mock.patch('visual_slam.second_look.measure', side_effect=AssertionError('looked again')):

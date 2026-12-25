@@ -20,8 +20,8 @@ def path(off=0.):
     return P
 
 
-def result(off, number):
-    return Result(path(off), np.full(34, number), np.ones(34), 5., 4., 6., [(6., 5., .1)], [], [])
+def result(off, number, size=34):
+    return Result(path(off), np.full(size, number), np.ones(size), 5., 4., 6., [(6., 5., .1)], [], [])
 
 
 class AgainTests(unittest.TestCase):
@@ -59,6 +59,8 @@ class AgainTests(unittest.TestCase):
 
 
 class LookAgainTests(unittest.TestCase):
+    SIZE = 34  # of the camera's numbers after a further look
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -79,7 +81,7 @@ class LookAgainTests(unittest.TestCase):
     def run_with(self, found, loops='none', stop=False):
         def again(P, numbers, camera, source, loops, *_, **more):
             done = _[-1]
-            self.began, self.more, self.every, self.loops = (float(P[-1, 0, 3]), None if numbers is None else float(numbers[0]), done), more, source.asked[2], loops
+            self.began, self.more, self.every, self.loops = (float(P[-1, 0, 3]), None if numbers is None else round(float(numbers[0]), 9), done), more, source.asked[2], loops
             self.assertEqual(len(P), len(found[0][0].path))
             yield from found
             if stop:
@@ -115,7 +117,7 @@ class LookAgainTests(unittest.TestCase):
     def test_a_finished_path_is_not_looked_at_again(self):
         self.first(True)
         with self.assertRaises(KeyboardInterrupt):
-            self.run_with([(result(2., 2.), True)], stop=True)
+            self.run_with([(result(2., 2., self.SIZE), True)], stop=True)
         with mock.patch.object(look_again, 'again', side_effect=AssertionError):
             look_again.main(self.root/'out', self.root/'first', self.root/'drives', 'none', 'Moon_5_lens', 7)
         with np.load(self.root/'out/whole/Moon_5_lens_7_open.npz') as z:
@@ -125,7 +127,7 @@ class LookAgainTests(unittest.TestCase):
 class AllPhotosTests(LookAgainTests):
     """With the rule's key photos: every drive is looked at again, and all its photos take part."""
 
-    KEYS = [0, 2, 3]
+    KEYS, SIZE = [0, 2, 3], 56
 
     def setUp(self):
         super().setUp()
@@ -145,6 +147,8 @@ class AllPhotosTests(LookAgainTests):
         for k, off in (('path', 9.), ('bent', 1.)):
             row[k] = path()[self.KEYS]
             row[k][-1, 0, 3] = off
+        if used:
+            row['numbers'] = np.eye(34)[0]  # one shape of the first look, which the fine ones have as well
         np.savez(self.root/'first/whole/Moon_5_lens_7_open.npz', **row)
         return row
 
@@ -161,11 +165,13 @@ class AllPhotosTests(LookAgainTests):
     def test_it_goes_on_after_an_interruption(self):
         self.first(True)
         with self.assertRaises(KeyboardInterrupt):
-            self.run_with([(result(2., 2.)._replace(angles=.003), False)], stop=True)
+            self.run_with([(result(2., 2., 56)._replace(angles=.003), False)], stop=True)
         self.assertEqual(self.more['angles'], 0.)
-        out = self.run_with([(result(2.5, 3.)._replace(angles=.004), True)])
+        out = self.run_with([(result(2.5, 3., 56)._replace(angles=.004), True)])
         self.assertEqual((self.began, self.more['angles']), ((2., 2., 2), .003))
-        self.assertEqual((out['look_angles'].tolist(), out['look_numbers'][:, 0].tolist(), out['numbers'][0]), ([0., .003, .004], [1., 2., 3.], 3.))
+        self.assertEqual((out['look_angles'].tolist(), out['look_numbers'].shape, len(out['leash'])), ([0., .003, .004], (3, 56), 56))
+        np.testing.assert_allclose(out['look_numbers'], [np.eye(56)[0], np.full(56, 2.), np.full(56, 3.)], atol=1e-12)
+        np.testing.assert_array_equal(out['numbers'], out['look_numbers'][-1])
         self.assertEqual((out['bent'][-1, 0, 3], float(out['all_cost'])), (1., 5.))  # the first look stays as it was
 
     def test_of_a_slow_rover_only_some_photos_take_part(self):
@@ -173,7 +179,7 @@ class AllPhotosTests(LookAgainTests):
         self.KEYS = [0, 4]
         self.pick()
         self.first(True)
-        new = result(0., 2.)._replace(path=path()[[0, 2, 4]])
+        new = result(0., 2., 56)._replace(path=path()[[0, 2, 4]])
         new.path[:, 2, 3] = 0, 21, 42
         with mock.patch.object(key_photos, 'CROWD', 2), mock.patch.object(look_again, 'loops_of', lambda *a: [(1, 0, 'motion', 'firm')]):
             (self.root/'first/whole/Moon_5_lens_7_open.npz').rename(self.root/'first/whole/Moon_5_lens_7.npz')

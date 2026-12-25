@@ -10,7 +10,9 @@ The places are given back in the pixels of the photos as they are. So the next s
 counted from its file and only from better measurements, and a mistake of the first look does not stay. This is repeated until
 the path stays. Every photo is measured by itself, so processes can share the work. ASIFT is not needed again.
 
-With all photos the loops are also asked whether the scale of all angles is right in the camera's file, because the patches cannot tell. See WholeDrive.scale.
+With all photos the camera's errors get finer shapes, 56 numbers instead of the first look's 34. What those cannot describe of a real lens passed for a
+different length of the way, and two drives with one camera file found two different lenses. The loops are also asked whether the scale of all angles is
+right in the camera's file, because the patches cannot tell. See WholeDrive.scale.
 """
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
@@ -37,7 +39,7 @@ class Straight:
     """Photos and pixels without the camera's errors. numbers: what the camera check found, see Bend. size: width and height of a photo."""
 
     def __init__(self, camera, numbers, size):
-        self.camera, self.numbers, self.size, self.bend = camera, np.asarray(numbers, float), np.array(size), Bend()
+        self.camera, self.numbers, self.size, self.bend = camera, np.asarray(numbers, float), np.array(size), Bend.of(numbers)
         u, v = (np.unique(np.r_[np.arange(0, s, 8), s-1]) for s in size)  # the shift is smooth, so a coarse grid is enough
         goal = np.stack(np.meshgrid(u, v), -1).reshape(-1, 2).astype(float)
         self.maps, self.moves = [], []  # for each photo: where the pixels of the straight one lie in the real one, and how far away that is
@@ -187,9 +189,12 @@ def again(path, bent, camera, source, loops=(), seed=42, dense=False, weights=We
     say: as in WholeDrive. source, seed, dense, keys: as in measure. With keys, path and loops count all photos. angles: part by which the
     scale of all angles was off so far.
     """
-    say, stays, bend = say or (lambda text: None), False, None if bent is None else Bend()
+    say, stays, bend = say or (lambda text: None), False, None if bent is None else Bend.of(bent)
     if keys is not None:
         weights = replace(weights, noise=NOISE)
+        if bend:
+            bend = Bend(fine=True)
+            bent = bend.taken_over(bent)
     while not stays and done < LOOKS:
         right = scaled(camera, angles) if angles else camera
         data = measure(source, path, right, bent if bend else np.zeros(Bend().size), seed, dense, workers, keys)

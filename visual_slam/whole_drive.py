@@ -77,20 +77,22 @@ RIGHT = (
     {(0, 0, 0): 1, (0, 2, 0): 1, (1, 1, 1): 1}, {(1, 0, 0): 1, (0, 1, 1): 1, (1, 0, 2): 1}, {(0, 0, 1): -1, (1, 1, 0): 1},  # turned, three ways
     {(0, 0, 0): 1}, {(1, 0, 0): 1},  # shifted
     {(0, 1, 0): 1, (1, 0, 1): 1}, {(0, 1, 0): 1, (1, 0, 1): -1}, {(0, 0, 1): 1, (1, 1, 0): 1})  # longer, stretched, slanted
+WIDE = {(0, 7, 0): 1, (0, 5, 2): 3, (0, 3, 4): 3, (0, 1, 6): 1, (1, 6, 1): 1, (1, 4, 3): 3, (1, 2, 5): 3, (1, 0, 7): 1}  # bent at the very edge of a wide lens, r^6 (x, y)
 CENTRE = {(0, 2, 0): 1, (1, 1, 1): 1}, {(0, 1, 1): 1, (1, 0, 2): 1}  # what a moved centre in both photos looks like
 
 
 class Bend:
-    """A smooth shift of the pixels, the same in every photo pair. 34 numbers in px, each for one shape.
+    """A smooth shift of the pixels, the same in every photo pair. Numbers in px, each for one shape: 34, or 56 if fine.
 
     First the shapes of LENS, in both photos alike and in opposite directions, then those of RIGHT, for the right camera only.
-    Then 18 for all other smooth shifts up to degree 3. The left camera keeps its centre, focal length and direction from the
-    file, because a change of those looks like another path. So do the two patterns of CENTRE.
+    Then all other smooth shifts up to degree 3, or up to degree 4 and the two of WIDE. The left camera keeps its centre, focal length
+    and direction from the file, because a change of those looks like another path. So do the two patterns of CENTRE.
     """
 
-    def __init__(self):
-        low = [(c, a, b) for c in (0, 1) for a, b in _powers(2, 3)]+[(c, a, b) for c in (2, 3) for a, b in _powers(0, 3)]
-        self.terms = low+[(c, a, b) for c in range(4) for a, b in _powers(5, 5) if b % 2 == c % 2]
+    def __init__(self, fine=False):
+        degree = 4 if fine else 3
+        low = [(c, a, b) for c in (0, 1) for a, b in _powers(2, degree)]+[(c, a, b) for c in (2, 3) for a, b in _powers(0, degree)]
+        self.terms = low+[(c, a, b) for n in ((5, 7) if fine else (5,)) for c in range(4) for a, b in _powers(n, n) if b % 2 == c % 2]
         shapes = [self._column(s, sign) for s in LENS for sign in (1, -1)]+[self._column(s, 1, left=0) for s in RIGHT]
         known = [self._column(s, 1) for s in CENTRE]+[s for s in shapes if not s[len(low):].any()]
         base, rest = np.linalg.qr(np.stack(known, 1))[0], []
@@ -100,8 +102,19 @@ class Bend:
             free = free[:, np.linalg.norm(free, axis=0).round(9).argmax()]
             rest.append(free/np.linalg.norm(free))
             base = np.c_[base, rest[-1]]
-        self.mix = np.stack(shapes+rest, 1)
+        self.mix = np.stack(shapes+rest+[self._column(WIDE, sign) for sign in (1, -1) if fine], 1)
         self.size = self.mix.shape[1]
+
+    @classmethod
+    def of(cls, numbers):
+        """The one that these numbers belong to."""
+        return next(bend for bend in map(cls, (False, True)) if bend.size == len(numbers))
+
+    def taken_over(self, numbers):
+        """The shift that a coarser one has found, in the numbers of this one."""
+        old = Bend.of(numbers)
+        known = dict(zip(old.terms, old.mix @ numbers))
+        return np.linalg.lstsq(self.mix, [known.get(term, 0.) for term in self.terms], rcond=None)[0]
 
     def _column(self, shape, right, left=1):
         out = np.zeros(len(self.terms))
