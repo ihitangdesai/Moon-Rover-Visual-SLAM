@@ -8,6 +8,7 @@ import json
 import os
 import resource
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from visual_slam.streaming import FastStereoVO, StreamingStereoVO
 
 ROOT = Path('/mnt/e/KITTI-Odometry/verified')
 ARCHIVE = Path('/home/ihita/projects/kit04_eviction_v1/run')
+SPARE = Path(tempfile.gettempdir())/'moon_rover_slam'  # the oldest part of the program wants a folder for pictures, which these tools never make
 clock = time.perf_counter
 
 

@@ -13,14 +13,14 @@ import numpy as np
 from tools.live_view import LUSNAR
 from tools.lunar_run import LEFT, RIGHT
 from tools.recordings import check_settings
-from tools.stream_replay import quiet
+from tools.stream_replay import SPARE, quiet
 from tools.tilt_record import SEEDS
 from visual_slam.keyframe_vo import KeyframeStereoVO
 from visual_slam.loop_closer import pack, save, unpack  # noqa: F401, pack is used by the tests
 
 
 def estimator(workers=2, cameras=(LEFT, RIGHT), **kwargs):
-    return quiet(KeyframeStereoVO, *cameras, workers=workers, window=5, output_dir='/tmp/claude-1000/loop_vo',
+    return quiet(KeyframeStereoVO, *cameras, workers=workers, window=5, output_dir=SPARE,
                  triangulation_backend='manual', **kwargs)
 
 

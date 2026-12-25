@@ -21,7 +21,7 @@ import cv2 as cv
 from tools.kitti_dataset import KittiDataset
 from tools.live_view import KITTI, LIVE, LUSNAR, LiveView
 from tools.lunar_run import CENTRED, LEFT, RIGHT
-from tools.stream_replay import quiet
+from tools.stream_replay import SPARE, quiet
 from tools.viewdata import watch
 from visual_slam.keyframe_vo import KeyframeStereoVO
 from visual_slam.streaming import StreamingStereoVO
@@ -72,7 +72,7 @@ def main(name, first, last, method=None):
     if len(frames) != last-first+1:
         raise SystemExit(f'{name} does not have frames {first} to {last}')
     cv.setNumThreads(1)
-    vo = quiet(Pipeline, *cameras, workers=16, output_dir='/tmp/claude-1000/live_vo',
+    vo = quiet(Pipeline, *cameras, workers=16, output_dir=SPARE,
                triangulation_backend='manual')
     seen, live, photos = watch(vo.core), None, Files([files for _, files in frames], first)
     for i, (stamp, _) in enumerate(frames, first):

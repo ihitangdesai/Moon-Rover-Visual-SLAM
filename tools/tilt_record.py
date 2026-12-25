@@ -17,7 +17,7 @@ import numpy as np
 
 from tools.live_view import LUSNAR, LiveView
 from tools.lunar_run import LEFT, RIGHT
-from tools.stream_replay import quiet
+from tools.stream_replay import SPARE, quiet
 from tools.viewdata import watch
 from visual_slam.streaming import FastStereoVO
 
@@ -34,7 +34,7 @@ def pixels(keys, pairs, ids):
 class Recorder:
     def __init__(self, workers):
         self.vo = quiet(FastStereoVO, LEFT, RIGHT, workers=workers, pnp_recovery=True,
-                        output_dir='/tmp/claude-1000/tilt_vo', triangulation_backend='manual')
+                        output_dir=SPARE, triangulation_backend='manual')
         self.seen, self.info = watch(self.vo), None
         pnp = self.vo.estimate_pose_change_pnp
 

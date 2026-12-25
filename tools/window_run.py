@@ -17,7 +17,7 @@ import numpy as np
 from tools.live_view import LUSNAR, LiveView
 from tools.lunar_run import CENTRED, LEFT, RIGHT
 from tools.recordings import check_settings, photo_times
-from tools.stream_replay import quiet
+from tools.stream_replay import SPARE, quiet
 from tools.viewdata import watch
 from visual_slam.keyframe_vo import KeyframeStereoVO
 
@@ -80,7 +80,7 @@ def main(out, name, last, live='', workers=8, seed=42, loops='', relief='', whol
         from tools.lunar_score import published_mount
         whole = dict(start=published_mount(), folder=out/'keyframes', workers=int(workers), temporary='/dev/shm')
     vo = quiet(KeyframeStereoVO, *(CENTRED if relief else (LEFT, RIGHT)), workers=int(workers), seed=seed, window=WINDOW, relief=bool(relief), loops=loops or None, whole=whole or None,
-               output_dir='/tmp/claude-1000/window_vo', triangulation_backend='manual')
+               output_dir=SPARE, triangulation_backend='manual')
     if state:
         quiet(vo.restore, state, [photo(i) for i in state['ids']])
         print('continuing from', begin)

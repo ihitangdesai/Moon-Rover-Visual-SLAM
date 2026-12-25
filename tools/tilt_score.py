@@ -22,7 +22,7 @@ from tools.lunar_run import LEFT, RIGHT
 from tools.lunar_score import angle, rms
 from tools.rotation_sources import chain, lift, predict, sample_depth, solve
 from tools.stereo_row_field import sift
-from tools.stream_replay import quiet
+from tools.stream_replay import SPARE, quiet
 from tools.tilt_record import SEEDS, STEP
 from visual_slam.slam_core import ImprovedVisualSLAM
 from visual_slam.stereo_motion import refine
@@ -35,7 +35,7 @@ _vo = None
 def vo():
     global _vo
     if _vo is None:
-        _vo = quiet(ImprovedVisualSLAM, LEFT, RIGHT, output_dir='/tmp/claude-1000/tilt_vo', triangulation_backend='manual')
+        _vo = quiet(ImprovedVisualSLAM, LEFT, RIGHT, output_dir=SPARE, triangulation_backend='manual')
     return _vo
 
 
