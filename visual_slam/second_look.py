@@ -161,7 +161,8 @@ def measure(source, P, camera, numbers, seed=42, dense=False, workers=1, keys=No
     keys: numbers of the key photos, if P has the poses of all photos. Then k counts the photos, too.
     """
     last = len(P)-1  # the newest photo has no patches of its own yet
-    share, (keys, gaps) = max(SHARE, -(-last//(3*workers))), (np.arange(len(P)), GAPS) if keys is None else (np.asarray(keys), REACH)
+    rounds = min(max(last//(SHARE*workers), 1), 3)  # as many shares for every process, so that none waits long for the last ones
+    share, (keys, gaps) = max(SHARE, -(-last//(rounds*workers))), (np.arange(len(P)), GAPS) if keys is None else (np.asarray(keys), REACH)
     jobs = [(source, a, min(a+share, last), P, camera, numbers, seed, dense, keys, gaps) for a in range(0, last, share)]
     if workers > 1:
         context = get_context('forkserver')
