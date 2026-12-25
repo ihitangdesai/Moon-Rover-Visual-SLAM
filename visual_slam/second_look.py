@@ -46,8 +46,8 @@ class Straight:
         grid = np.stack(np.meshgrid(np.arange(size[0]), np.arange(size[1])), -1)
         for side in (0, 1):
             at = goal
-            for _ in range(12):
-                at = goal+self._shift(at, side)
+            for _ in range(12):  # in the corners of a very wide lens this may not settle, and must not run away
+                at = np.clip(goal+self._shift(at, side), -self.size, 2*self.size)
             fine = [RectBivariateSpline(v, u, x.reshape(len(v), len(u)))(np.arange(size[1]), np.arange(size[0])) for x in at.T]
             fine = np.stack(fine, -1)
             self.maps.append(fine.astype(np.float32))

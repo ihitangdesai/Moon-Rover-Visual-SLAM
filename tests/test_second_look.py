@@ -89,6 +89,19 @@ class SecondLookTests(unittest.TestCase):
         self.assertEqual((straight.inside(corner).tolist(), straight.inside(middle).tolist()), ([False], [True]))
         self.assertFalse(straight.inside(np.full((1, 4), np.nan))[0])
 
+    def test_a_very_wide_lens_does_not_run_away(self):
+        """In its corners the error grows faster than the photo. The middle must stay right, and nothing may be endless there."""
+        bent = np.zeros(56)
+        bent[-2] = 5e4  # r^6 in both photos, in the corners more than the size of the photo
+        straight = Straight(CAMERA, bent, SHAPE)
+        self.assertGreater(np.abs(straight._shift(np.zeros((1, 2)), 0)).max(), max(SHAPE))
+        for at in straight.maps:
+            self.assertTrue(np.isfinite(at).all())
+        middle = np.array([[220., 160, 200, 160]])
+        back = straight.back(middle).astype(float)
+        np.testing.assert_allclose(np.c_[straight.points(back[:, :2]), straight.points(back[:, 2:], 1)], middle, atol=.01)
+        self.assertEqual((straight.inside(np.full((1, 4), 3.)).tolist(), straight.inside(middle).tolist()), ([False], [True]))
+
     def test_processes_share_the_work(self):
         path, _ = record()
         one = measure(Source(), path, CAMERA, STILL)
