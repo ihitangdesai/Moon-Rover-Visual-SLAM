@@ -110,12 +110,14 @@ class DriveCloser:
         self.close()
         camera, weights, layer = self.vo.core.camera, self.weights.sized(unit(self.record.ground)), self.loops.layer
         loops = [(*x[:3], held) for x, held in zip(layer.counted(), layer.firmness(camera))]
-        with WholeDrive(self.record.arrays(), self.record.path, camera, weights, self.workers, self.temporary, say) as whole:
-            self.solved, plain, _ = whole.checked(loops)
         ids, motions = zip(*sorted([(i, np.eye(4)) for i in self.loops.ids]+[(i, M) for i, _, M in self.between], key=lambda x: x[0]))
         ids, motions = np.array(ids), np.array(motions)
-        keys, bent = np.searchsorted(ids, self.loops.ids), None if self.solved is plain else self.solved.bent
-        path, rule = at_photos(self.solved.path, keys, motions), self.vo.choose
+        keys, path, bent, rule = np.searchsorted(ids, self.loops.ids), np.array(self.record.path), None, self.vo.choose
+        if len(keys) > 1:  # a camera that hardly moved has a single keyframe, and nothing to weigh
+            with WholeDrive(self.record.arrays(), path, camera, weights, self.workers, self.temporary, say) as whole:
+                self.solved, plain, _ = whole.checked(loops)
+            path, bent = self.solved.path, None if self.solved is plain else self.solved.bent
+        path = at_photos(path, keys, motions)
         if photos and len(keys) > 1 and (rule or bent is not None):
             some = taking_part(keys, len(ids)) if rule else keys
             place, since = np.searchsorted(some, keys), from_last(motions, some)

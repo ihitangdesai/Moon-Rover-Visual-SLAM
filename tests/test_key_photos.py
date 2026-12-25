@@ -169,6 +169,18 @@ class PipelineTests(unittest.TestCase):
         np.testing.assert_allclose(np.array(list(other.finish(photo).values())), np.array(list(got.values())), atol=1e-9)
 
 
+    def test_a_camera_that_stands_still_has_a_path_too(self):
+        pair = [photograph(np.eye(4), right) for right in (False, True)]
+        with tempfile.TemporaryDirectory() as folder:
+            vo = self.moon(every=1, relief=True, choose=True, whole=dict(start=rover(0, 0, 0), folder=folder))
+            for k in range(4):
+                vo.push(k, k, *pair)
+            got = vo.finish(lambda k: pair)
+        self.assertEqual(list(got), [0, 1, 2, 3])
+        for P in got.values():
+            np.testing.assert_allclose(P, rover(0, 0, 0), atol=1e-4)
+
+
 class SizeTests(unittest.TestCase):
     """What the program learns from the drive itself instead of a setting per dataset."""
 
