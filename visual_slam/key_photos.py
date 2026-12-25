@@ -20,12 +20,27 @@ BACK, OFF = .7, 2.  # px: the flow must lead back to its start, and fit the moti
 SURE = .3  # share of the patches at which a start is not doubted any more
 SEARCHES = 3  # per start
 STEPS = 100  # of the refinement, at most. In sharp turns of a real camera it takes up to 60. With its usual 20 the ground seemed lost there
+CROWD = 8  # photos per key photo that take part in a further look, at most. A slow rover or a fast camera takes many more, but they all show the same
 
 
 def at_photos(path, keys, motions, every=1):
     """Poses of every so many photos of a drive, from the poses of its key photos. motions: from each photo to the key photo before it."""
     before = np.searchsorted(keys, np.arange(len(motions)), 'right')-1
     return (path[before] @ motions)[::every]
+
+
+def taking_part(keys, count):
+    """Numbers of the photos that take part in a further look: all, but at most CROWD from one key photo to the next, evenly spread. count: photos of the drive."""
+    ends = [*keys, count]
+    return np.concatenate([a+np.arange(min(b-a, CROWD))*(b-a)//min(b-a, CROWD) for a, b in zip(ends, ends[1:])])
+
+
+def from_last(motions, some):
+    """motions as in at_photos, but to the last one of these photos instead of the last key photo. The key photos are among them."""
+    before = some[np.searchsorted(some, np.arange(len(motions)), 'right')-1]
+    out = np.linalg.inv(motions[before]) @ motions
+    out[some] = np.eye(4)
+    return out
 
 
 class Follower:

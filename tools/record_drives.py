@@ -195,22 +195,23 @@ def _opened(name):
 
 
 class Source:
-    """What a further look needs of a route. Every process opens it by itself. every: k counts all photos, not only the rule's key photos."""
+    """What a further look needs of a route. Every process opens it by itself. every: numbers of the photos that k counts, key photos or not. Without
+    it, k counts the rule's key photos."""
 
-    def __init__(self, name, seed, every=False):
+    def __init__(self, name, seed, every=None):
         self.name, self.seed, self.every = name, int(seed), every
 
     def photo(self, k):
         r = _opened(self.name)
-        return r.any_photo(k) if self.every else r.photo(k)
+        return r.photo(k) if self.every is None else r.any_photo(int(self.every[k]))
 
     def points(self, k):
         """Left pixels where ASIFT's motions to keyframe k and from it had points. Between the key photos there are none."""
         r, out = _opened(self.name), [np.zeros((0, 2))]
-        if self.every:
-            if k not in r.keys:
+        if self.every is not None:
+            if self.every[k] not in r.keys:
                 return out[0]
-            k = r.keys.index(k)
+            k = r.keys.index(self.every[k])
         for n, columns in ((k, slice(4, 6)), (k+1, slice(2))):
             if 0 < n < r.count:
                 with np.load(r.motion(n)) as z:

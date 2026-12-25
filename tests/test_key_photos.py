@@ -11,7 +11,7 @@ from tests.test_loop_opposite import rover
 from tests.test_relief import CAMERA, DOWN, drive, photograph
 from tools.record_drives import bending
 from visual_slam.drive_record import apart, unit
-from visual_slam.key_photos import Follower
+from visual_slam.key_photos import Follower, at_photos, from_last, taking_part
 from visual_slam.keyframe_vo import LIMIT
 from visual_slam.loop_rule import OneRule
 from visual_slam.relief import ALIKE, likeness, prepare
@@ -24,6 +24,20 @@ def ahead(metres, turn=0.):
     P[:3, :3] = DOWN.T @ np.array([[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]]) @ DOWN
     P[:3, 3] = DOWN.T @ [0, 0, metres]
     return P
+
+
+class TakingPartTests(unittest.TestCase):
+    def test_all_photos_take_part_or_so_many_per_key_photo(self):
+        np.testing.assert_array_equal(taking_part([0, 3, 11, 12], 15), np.arange(15))
+        self.assertEqual(taking_part([0, 3, 43, 44], 100).tolist(), [0, 1, 2, *range(3, 43, 5), 43, *range(44, 100, 7)])
+
+    def test_the_others_keep_their_motion(self):
+        keys, motions = np.array([0, 3, 43, 44]), np.stack([ahead(.1*k, k) for k in range(100)])
+        motions = np.linalg.inv(motions[keys[np.searchsorted(keys, np.arange(100), 'right')-1]]) @ motions
+        whole, some = at_photos(np.stack([ahead(2*k, 5*k) for k in range(4)]), keys, motions), taking_part(keys, 100)
+        since = from_last(motions, some)
+        np.testing.assert_allclose(at_photos(whole[some], some, since), whole, atol=1e-12)
+        np.testing.assert_array_equal(at_photos(whole[some], some, since)[some], whole[some])
 
 
 class FollowerTests(unittest.TestCase):

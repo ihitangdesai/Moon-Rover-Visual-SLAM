@@ -89,12 +89,15 @@ class PickedPhotoTests(unittest.TestCase):
         np.savez(r.motion(1), used7=np.arange(12.).reshape(2, 6))
         record_drives._opened.cache_clear()
         self.addCleanup(record_drives._opened.cache_clear)
-        picked, every = (record_drives.Source('Moon_2_rule', 7, x) for x in (False, True))  # what the further looks see, of key photos and of all photos
+        picked, every = (record_drives.Source('Moon_2_rule', 7, x) for x in (None, np.arange(24)))  # what the further looks see, of key photos and of all photos
         np.testing.assert_array_equal(every.photo(keys[1])[0], right)
         np.testing.assert_array_equal(picked.photo(1)[0], right)
         for n in range(24):
             np.testing.assert_array_equal(every.points(n), picked.points(keys.index(n)) if n in keys else np.zeros((0, 2)))
         self.assertEqual([len(picked.points(k)) for k in (0, 1)], [2, 2])
+        some = record_drives.Source('Moon_2_rule', 7, np.array([0, keys[1], 23]))  # only these photos count
+        np.testing.assert_array_equal(some.photo(1)[0], right)
+        np.testing.assert_array_equal(some.points(1), picked.points(1))
 
     def test_what_is_known_from_earlier_studies_is_used_again(self):
         (self.root/'picked').mkdir()

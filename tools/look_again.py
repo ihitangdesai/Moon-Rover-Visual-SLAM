@@ -6,8 +6,9 @@ FIRST: folder with results of tools.solve_drives. DRIVES, LOOPS: as there. Write
 whose camera was found to be right is taken over as it is. Else the path with the camera check (bent) and what belongs to it are those of
 the last look, and look_paths, look_numbers and look_seconds tell about every look. After an interruption it goes on with the next look.
 
-With the rule's key photos every drive is looked at again, and all its photos take part. The poses of all photos then stand in `all`, and
-look_paths tells about all photos, too. look_angles: part by which the loops found the scale of all angles off, after each look.
+With the rule's key photos every drive is looked at again, and all its photos take part, but at most CROWD per key photo (key_photos.py). The
+poses of all photos then stand in `all`, and look_paths tells about all photos, too: those that did not take part keep their motion to the
+last one that did. look_angles: part by which the loops found the scale of all angles off, after each look.
 """
 import os
 import sys
@@ -19,7 +20,7 @@ import numpy as np
 from tools.record_drives import Route, Source
 from tools.solve_drives import loops_of, solution
 from visual_slam.drive_record import unit
-from visual_slam.key_photos import at_photos
+from visual_slam.key_photos import at_photos, from_last, taking_part
 from visual_slam.second_look import again
 from visual_slam.whole_drive import Weights
 
@@ -36,14 +37,16 @@ def main(out, first, drives, loops, name, seed, workers=4):
         row = {k: z[k] for k in z.files}
     r, wrong = Route(name), bool(row['used'])
     if wrong or r.keys:
-        ties, best, more = [] if tag else loops_of(loops, name, seed), 'bent' if wrong else 'path', {}
+        ties, best, more, some, whole = [] if tag else loops_of(loops, name, seed), 'bent' if wrong else 'path', {}, None, lambda path: path
         with np.load(Path(drives)/f'{name}_{seed}.npz') as z:
             driven, size = z['path'], unit(z['ground']) if 'ground' in z.files else 1
         if r.keys:
             with np.load(r.picked) as z:
-                every = lambda path: at_photos(path, z['keys'], z['motions'])
-                driven, first = every(driven), every(row[best])
-            ties, best, more = [(r.keys[a], r.keys[b], *x) for a, b, *x in ties], 'all', dict(keys=r.keys)
+                keys, motions = z['keys'], z['motions']
+            driven, first, some = at_photos(driven, keys, motions), at_photos(row[best], keys, motions), taking_part(keys, len(motions))
+            place, since = np.searchsorted(some, keys), from_last(motions, some)
+            whole = lambda path: at_photos(path, some, since)
+            ties, best, more = [(place[a], place[b], *x) for a, b, *x in ties], 'all', dict(keys=place)
         else:
             first = row[best]
         if 'look_paths' not in row:
@@ -52,10 +55,11 @@ def main(out, first, drives, loops, name, seed, workers=4):
             more['angles'] = float(row['look_angles'][-1])
         start = time.perf_counter()
         if not row['stays']:
-            for new, stays in again(row['look_paths'][-1], row['numbers'] if wrong else None, r.camera, Source(name, seed, bool(r.keys)), ties, seed, False,
+            last = row['look_paths'][-1]
+            for new, stays in again(last if some is None else last[some], row['numbers'] if wrong else None, r.camera, Source(name, seed, some), ties, seed, False,
                                     Weights().sized(size), int(workers), '/dev/shm' if os.path.isdir('/dev/shm') else None,
                                     lambda text: print(name, seed, text, flush=True), len(row['look_paths']), **more):
-                seconds, start = time.perf_counter()-start, time.perf_counter()
+                seconds, start, new = time.perf_counter()-start, time.perf_counter(), new._replace(path=whole(new.path))
                 numbers = dict(numbers=new.bent, leash=new.leash) if wrong else {}
                 if r.keys:
                     numbers['look_angles'] = np.r_[row['look_angles'], new.angles]

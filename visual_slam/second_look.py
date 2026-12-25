@@ -3,8 +3,8 @@
 There are two reasons. With a wrong camera the window looks for its patches in slightly wrong places. It loses some of them and
 measures the others a little off, always the same way, so the camera check of whole_drive.py finds most of the camera's error but
 not all. Here the photos are straightened by what the check found, and every patch is looked for again, starting from the solved path.
-And with the key photos of key_photos.py most photos have not told what they see. Now all of them take part: each has patches of its
-own and gets its own pose. Errors that depend on which photos happened to be key photos shrink.
+And with the key photos of key_photos.py most photos have not told what they see. Now all of them take part, up to a few per key photo:
+each has patches of its own and gets its own pose. Errors that depend on which photos happened to be key photos shrink.
 
 The places are given back in the pixels of the photos as they are. So the next solution finds the camera's whole error once more,
 counted from its file and only from better measurements, and a mistake of the first look does not stay. This is repeated until

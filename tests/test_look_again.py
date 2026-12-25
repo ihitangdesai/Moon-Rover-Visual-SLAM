@@ -7,7 +7,7 @@ from unittest import mock
 import numpy as np
 
 from tools import look_again
-from visual_slam import second_look
+from visual_slam import key_photos, second_look
 from visual_slam.whole_drive import Result
 
 COUNT = 5
@@ -76,15 +76,17 @@ class LookAgainTests(unittest.TestCase):
         np.savez(self.root/'first/whole/Moon_5_lens_7_open.npz', **row)
         return row
 
-    def run_with(self, found, stop=False):
-        def again(P, numbers, camera, source, loops, seed, dense, weights, workers, folder, say, done, **more):
-            self.began, self.more, self.every = (float(P[-1, 0, 3]), None if numbers is None else float(numbers[0]), done), more, source.asked[2]
+    def run_with(self, found, loops='none', stop=False):
+        def again(P, numbers, camera, source, loops, *_, **more):
+            done = _[-1]
+            self.began, self.more, self.every, self.loops = (float(P[-1, 0, 3]), None if numbers is None else float(numbers[0]), done), more, source.asked[2], loops
+            self.assertEqual(len(P), len(found[0][0].path))
             yield from found
             if stop:
                 raise KeyboardInterrupt
         with mock.patch.object(look_again, 'again', again):
-            look_again.main(self.root/'out', self.root/'first', self.root/'drives', 'none', 'Moon_5_lens', 7)
-        with np.load(self.root/'out/whole/Moon_5_lens_7_open.npz') as z:
+            look_again.main(self.root/'out', self.root/'first', self.root/'drives', loops, 'Moon_5_lens', 7)
+        with np.load(self.root/f"out/whole/Moon_5_lens_7{'_open' if loops == 'none' else ''}.npz") as z:
             return {k: z[k] for k in z.files}
 
     def test_a_right_camera_is_taken_over_as_it_is(self):
@@ -127,12 +129,15 @@ class AllPhotosTests(LookAgainTests):
 
     def setUp(self):
         super().setUp()
-        before = np.searchsorted(self.KEYS, np.arange(COUNT), 'right')-1
-        motions = np.linalg.inv(path()[self.KEYS][before]) @ path()
-        np.savez(self.root/'picked.npz', keys=self.KEYS, motions=motions)
         patch = mock.patch.object(look_again, 'Route', lambda *a: SimpleNamespace(camera='camera', keys=self.KEYS, picked=self.root/'picked.npz'))
         patch.start()
         self.addCleanup(patch.stop)
+        self.pick()
+
+    def pick(self):
+        before = np.searchsorted(self.KEYS, np.arange(COUNT), 'right')-1
+        motions = np.linalg.inv(path()[self.KEYS][before]) @ path()
+        np.savez(self.root/'picked.npz', keys=self.KEYS, motions=motions)
         np.savez(self.root/'drives/Moon_5_lens_7.npz', path=path()[self.KEYS])
 
     def first(self, used):
@@ -147,7 +152,7 @@ class AllPhotosTests(LookAgainTests):
         """Not here: its other photos have not told what they see. Its camera stays right."""
         row = self.first(False)
         out = self.run_with([(result(2., 0.)._replace(bent=np.zeros(0)), False), (result(2.5, 0.)._replace(bent=np.zeros(0)), True)])
-        self.assertEqual((self.began[1:], self.every, self.more), ((None, 1), True, dict(keys=self.KEYS, angles=0.)))
+        self.assertEqual((self.began[1:], self.every.tolist(), self.more['keys'].tolist(), self.more['angles']), ((None, 1), list(range(COUNT)), self.KEYS, 0.))
         self.assertEqual((out['all'].shape, out['all'][-1, 0, 3], out['look_paths'].shape), ((COUNT, 4, 4), 2.5, (3, COUNT, 4, 4)))
         for k in ('path', 'bent', 'numbers', 'used'):
             np.testing.assert_array_equal(out[k], row[k])
@@ -162,6 +167,20 @@ class AllPhotosTests(LookAgainTests):
         self.assertEqual((self.began, self.more['angles']), ((2., 2., 2), .003))
         self.assertEqual((out['look_angles'].tolist(), out['look_numbers'][:, 0].tolist(), out['numbers'][0]), ([0., .003, .004], [1., 2., 3.], 3.))
         self.assertEqual((out['bent'][-1, 0, 3], float(out['all_cost'])), (1., 5.))  # the first look stays as it was
+
+    def test_of_a_slow_rover_only_some_photos_take_part(self):
+        """The others keep their motion to the last one that did. Loops know the numbers of those that take part."""
+        self.KEYS = [0, 4]
+        self.pick()
+        self.first(True)
+        new = result(0., 2.)._replace(path=path()[[0, 2, 4]])
+        new.path[:, 2, 3] = 0, 21, 42
+        with mock.patch.object(key_photos, 'CROWD', 2), mock.patch.object(look_again, 'loops_of', lambda *a: [(1, 0, 'motion', 'firm')]):
+            (self.root/'first/whole/Moon_5_lens_7_open.npz').rename(self.root/'first/whole/Moon_5_lens_7.npz')
+            out = self.run_with([(new, True)], 'loops')
+        self.assertEqual((self.every.tolist(), self.more['keys'].tolist(), self.loops), ([0, 2, 4], [0, 2], [(2, 0, 'motion', 'firm')]))
+        self.assertEqual((out['all'][:, 2, 3].tolist(), out['look_paths'][0][:, 2, 3].tolist()), ([0, 10, 21, 31, 42], [0, 10, 20, 30, 40]))
+        np.testing.assert_array_equal(out['all'], out['look_paths'][-1])
 
 
 if __name__ == '__main__':
