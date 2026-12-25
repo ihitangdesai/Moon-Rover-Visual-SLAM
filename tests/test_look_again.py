@@ -77,8 +77,8 @@ class LookAgainTests(unittest.TestCase):
         return row
 
     def run_with(self, found, stop=False):
-        def again(P, numbers, camera, source, loops, seed, dense, weights, workers, folder, say, done):
-            self.began = float(P[-1, 0, 3]), float(numbers[0]), done
+        def again(P, numbers, camera, source, loops, seed, dense, weights, workers, folder, say, done, **more):
+            self.began, self.more, self.every = (float(P[-1, 0, 3]), None if numbers is None else float(numbers[0]), done), more, source.asked[2]
             yield from found
             if stop:
                 raise KeyboardInterrupt
@@ -118,6 +118,50 @@ class LookAgainTests(unittest.TestCase):
             look_again.main(self.root/'out', self.root/'first', self.root/'drives', 'none', 'Moon_5_lens', 7)
         with np.load(self.root/'out/whole/Moon_5_lens_7_open.npz') as z:
             self.assertEqual(len(z['look_paths']), 2)
+
+
+class AllPhotosTests(LookAgainTests):
+    """With the rule's key photos: every drive is looked at again, and all its photos take part."""
+
+    KEYS = [0, 2, 3]
+
+    def setUp(self):
+        super().setUp()
+        before = np.searchsorted(self.KEYS, np.arange(COUNT), 'right')-1
+        motions = np.linalg.inv(path()[self.KEYS][before]) @ path()
+        np.savez(self.root/'picked.npz', keys=self.KEYS, motions=motions)
+        patch = mock.patch.object(look_again, 'Route', lambda *a: SimpleNamespace(camera='camera', keys=self.KEYS, picked=self.root/'picked.npz'))
+        patch.start()
+        self.addCleanup(patch.stop)
+        np.savez(self.root/'drives/Moon_5_lens_7.npz', path=path()[self.KEYS])
+
+    def first(self, used):
+        row = super().first(used)
+        for k, off in (('path', 9.), ('bent', 1.)):
+            row[k] = path()[self.KEYS]
+            row[k][-1, 0, 3] = off
+        np.savez(self.root/'first/whole/Moon_5_lens_7_open.npz', **row)
+        return row
+
+    def test_a_right_camera_is_taken_over_as_it_is(self):
+        """Not here: its other photos have not told what they see. Its camera stays right."""
+        row = self.first(False)
+        out = self.run_with([(result(2., 0.)._replace(bent=np.zeros(0)), False), (result(2.5, 0.)._replace(bent=np.zeros(0)), True)])
+        self.assertEqual((self.began[1:], self.every, self.more), ((None, 1), True, dict(keys=self.KEYS, angles=0.)))
+        self.assertEqual((out['all'].shape, out['all'][-1, 0, 3], out['look_paths'].shape), ((COUNT, 4, 4), 2.5, (3, COUNT, 4, 4)))
+        for k in ('path', 'bent', 'numbers', 'used'):
+            np.testing.assert_array_equal(out[k], row[k])
+        self.assertTrue((out['look_numbers'] == 1).all())
+
+    def test_it_goes_on_after_an_interruption(self):
+        self.first(True)
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_with([(result(2., 2.)._replace(angles=.003), False)], stop=True)
+        self.assertEqual(self.more['angles'], 0.)
+        out = self.run_with([(result(2.5, 3.)._replace(angles=.004), True)])
+        self.assertEqual((self.began, self.more['angles']), ((2., 2., 2), .003))
+        self.assertEqual((out['look_angles'].tolist(), out['look_numbers'][:, 0].tolist(), out['numbers'][0]), ([0., .003, .004], [1., 2., 3.], 3.))
+        self.assertEqual((out['bent'][-1, 0, 3], float(out['all_cost'])), (1., 5.))  # the first look stays as it was
 
 
 if __name__ == '__main__':

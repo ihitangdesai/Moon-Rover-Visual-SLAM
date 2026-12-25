@@ -88,7 +88,7 @@ class Route:
         self.count = len(self.files)
 
     def photo(self, k):
-        return [cv.imread(str(f), cv.IMREAD_GRAYSCALE) for f in self.files[k]]
+        return [cv.imdecode(np.fromfile(f, np.uint8), cv.IMREAD_GRAYSCALE) for f in self.files[k]]  # imread asks for small pieces. From a Windows disk that is 6 times slower
 
     def features(self, k):
         """File with ASIFT's features of a key photo, saved for the loop closure study, stage 1 or the final test."""

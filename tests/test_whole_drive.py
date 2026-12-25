@@ -10,7 +10,7 @@ from unittest import mock
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from visual_slam.whole_drive import Bend, Weights, WholeDrive, ahead, difference, earned, firm, furthest, host_link, largest_changes, moved
+from visual_slam.whole_drive import Angles, Bend, Weights, WholeDrive, ahead, difference, earned, firm, furthest, host_link, largest_changes, moved, scaled
 
 CAMERA = 600., (320., 240.), .3
 GAPS = 1, 2, 3, 6, 10
@@ -75,6 +75,7 @@ def off(P, true):
 
 
 LOOSE = Weights(chain=(10., 60.), enough=1e-6, rounds=30)  # so weak that only the patches decide
+NOISE = .1, 2.5, .05, .5  # Weights.noise
 
 
 class LinkTests(unittest.TestCase):
@@ -95,6 +96,45 @@ class LinkTests(unittest.TestCase):
             d = np.eye(bend.size)[k]*1e-4
             slope = (cost(P, bent+d)-cost(P, bent-d))/2e-4
             self.assertAlmostEqual(slope, -2*link.v[6*m+k], delta=1e-3*np.abs(link.v[6*m:]).max())
+
+    def test_with_all_photos_a_link_predicts_it_as_well(self):
+        """With a noise of each patch, and one that all patches of two photos share. The scale of angles is one more number."""
+        true, bend = drive(12), Angles(Bend())
+        data, P, bent = patches(true, noise=.1, wrong=.1), shaken(true, .01, .002), np.zeros(bend.size)
+        for noise in ((*NOISE[:2], 1e-6, .5), NOISE):
+            cost = lambda P, b: host_link(data, 0, P, 0, CAMERA, .2, bend, b, noise).cost
+            link = host_link(data, 0, P, 0, CAMERA, .2, bend, bent, noise)
+            np.testing.assert_allclose(link.A, link.A.T)
+            self.assertGreater(np.linalg.eigvalsh(link.A).min(), -1e-6*np.abs(link.A).max())
+            m, h = len(link.others), 1e-5
+            for k in range(6*m):
+                d = np.zeros((len(P), 6))
+                d[link.others[k//6], k % 6] = h
+                slope = (cost(moved(P, d.ravel()), bent)-cost(moved(P, -d.ravel()), bent))/(2*h)
+                self.assertAlmostEqual(slope, -2*link.v[k], delta=5e-3*np.abs(link.v[k//6*6:][:6]).max()+1e-3)
+            d = np.eye(bend.size)[-1]*1e-6
+            self.assertAlmostEqual((cost(P, bent+d)-cost(P, bent-d))/2e-6, -2*link.v[-1], delta=5e-3*abs(link.v[-1]))
+
+    def test_what_all_patches_of_two_photos_share_is_no_knowledge(self):
+        """Many patches make a link firm, but not firmer than the photos themselves are."""
+        true, sure = drive(12), []
+        for each in (60, 600):
+            data = patches(true, noise=.05, each=each)
+            for shared in (1e-6, .05):
+                A = host_link(data, 0, true, 0, CAMERA, .2, noise=(.05, 2.5, shared, 1.)).A[:6, :6]
+                sure.append(600*np.sqrt(.2**2*np.linalg.inv(A)[1, 1]))  # px, the turn to the side
+        few, few_shared, many, many_shared = sure
+        self.assertLess(many, .4*few)
+        self.assertGreater(few_shared, few)
+        self.assertGreater(many_shared, .05)
+        self.assertLess(many_shared, .06)
+
+    def test_the_say_of_the_patches_can_be_cut(self):
+        true = drive(12)
+        data, P = patches(true, noise=.1), shaken(true, .01, .002)
+        whole, half = (host_link(data, 0, P, 0, CAMERA, .2, noise=NOISE[:3]+(say,)) for say in (1., .5))
+        for name in ('A', 'v', 'cost'):
+            np.testing.assert_allclose(getattr(half, name), .5*getattr(whole, name), rtol=1e-6)
 
     def test_too_few_patches_give_no_link(self):
         true = drive(5)
@@ -306,6 +346,52 @@ time.sleep(60)"""
                 np.testing.assert_allclose(more.bent, bent, atol=.1*bent.max())  # so short a drive tells it to 7%
                 self.assertGreater(more.leash[bent > 0], 1.)
                 self.assertLess(np.median(more.leash), .05)
+
+    def test_loops_tell_the_scale_of_all_angles(self):
+        """The file's focal length is wrong. The patches hardly mind, and one loop after a full circle is enough. False loops change nothing."""
+        true = drive(80, turn=360/80)
+        rng, weights = np.random.default_rng(4), Weights(noise=(.05, 2.5, .02, .05))
+        right = [(new, old, np.linalg.inv(true[old]) @ true[new]) for new, old in ((77, 0), (78, 1), (79, 2))]
+        wrong = []
+        for new, old in ((60, 5), (50, 10), (70, 20), (45, 3), (66, 30)):  # as if two far places were one
+            M = np.eye(4)
+            M[:3, :3], M[:3, 3] = Rotation.from_rotvec([0, rng.uniform(-.3, .3), 0]).as_matrix(), rng.uniform(-.5, .5, 3)
+            wrong.append((new, old, M))
+        data = patches(true, noise=.05)
+        for part in (0., .004, -.004):
+            camera = scaled(CAMERA, part)
+            self.assertAlmostEqual(camera[0]*camera[2], CAMERA[0]*CAMERA[2])  # a disparity still means the same distance
+            with WholeDrive(data, true, camera, weights) as whole:
+                self.assertEqual(whole.scale(wrong), 0.)
+                for loops in (right, right[1:2], right+wrong[:2]):
+                    found = whole.scale(loops)
+                    self.assertLess(abs((1+part)*(1+found)-1), .0003 if part else 1e-9)
+                off_before = off(whole.solve().path, true).max()
+                whole.camera = scaled(camera, found)
+                if part:
+                    self.assertLess(off(whole.solve().path, true).max(), .3*off_before)
+        with WholeDrive(data, true, scaled(CAMERA, .02), weights) as whole:  # no file is that wrong
+            self.assertEqual(whole.scale(right), 0.)
+
+    def test_the_scale_of_angles_is_found_beside_a_bent_lens(self):
+        true, bend, bent = drive(80, turn=360/80), Bend(), np.zeros(34)
+        bent[0] = 4.
+        loops = [(new, old, np.linalg.inv(true[old]) @ true[new]) for new, old in ((77, 0), (79, 2))]
+        with WholeDrive(patches(true, noise=.02, bent=bent), true, scaled(CAMERA, .004), Weights(noise=(.02, 2.5, .01, .05))) as whole:
+            found = whole.scale(loops, true, bend, np.zeros(34))
+            self.assertLess(abs(1.004*(1+found)-1), .001)
+            whole.camera = scaled(whole.camera, found)
+            got = whole.solve(loops, true, bend, np.zeros(34))
+        self.assertLess(off(got.path, true).max(), .05)
+        self.assertEqual(got.dropped, [])
+
+    def test_with_all_photos_it_stops_where_nothing_is_gained(self):
+        """Even if a round would still like to move."""
+        true, said = drive(40), []
+        with WholeDrive(patches(true, noise=.1), true, CAMERA, Weights(enough=0., noise=NOISE), say=said.append) as whole:
+            got = whole.solve()
+        self.assertLess(len(got.notes), whole.weights.rounds)
+        self.assertLess(off(got.path, true).max(), .05)
 
     def test_a_known_motion_pulls_with_its_own_strength(self):
         link = firm(3, 9, np.eye(4), (.1, 2.), .2, 0)

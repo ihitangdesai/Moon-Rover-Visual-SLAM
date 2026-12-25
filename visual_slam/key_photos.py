@@ -22,6 +22,12 @@ SEARCHES = 3  # per start
 STEPS = 100  # of the refinement, at most. In sharp turns of a real camera it takes up to 60. With its usual 20 the ground seemed lost there
 
 
+def at_photos(path, keys, motions, every=1):
+    """Poses of every so many photos of a drive, from the poses of its key photos. motions: from each photo to the key photo before it."""
+    before = np.searchsorted(keys, np.arange(len(motions)), 'right')-1
+    return (path[before] @ motions)[::every]
+
+
 class Follower:
     """Follows the ground of one key photo. Create a new one for each."""
 

@@ -227,6 +227,9 @@ class KeyTests(unittest.TestCase):
                 self.assertNotIn('drives', json.loads((folder/'rule/report_first.json').read_text()))  # no errors before the end
                 save(folder/'rule/whole/KITTI_06_rule_7_open.npz', long(T[keys], 1.05), False)
                 self.assertFalse(report_first(folder/'rule', folder/'today', 7, **given))
+                with np.load(folder/'rule/whole/KITTI_06_rule_7_open.npz') as z:
+                    np.savez(folder/'rule/whole/KITTI_06_rule_7_open.npz', **z, all=T)  # with all photos at the end, their own poses count
+                self.assertTrue(report_first(folder/'rule', folder/'today', 7, **given))
                 np.savez(folder/'rule/loops/one_KITTI_06_rule_7.npz', pairs=[(3, 0)], motions=np.linalg.inv(T[:1]) @ long(T[keys][3:], 1.2))
                 self.assertFalse(report_loops(folder/'rule', 42, 7))
             self.assertIn('worse from the start', said.getvalue())

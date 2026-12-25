@@ -1,10 +1,13 @@
-"""Stage 4 of GLOBAL_BA_PLAN.md: further looks at drives whose camera turned out to be wrong. Never opens a true path.
+"""Stages 4 and 5 of GLOBAL_BA_PLAN.md: further looks at finished drives. Never opens a true path.
 
   python -m tools.look_again OUT FIRST DRIVES LOOPS NAME SEED [WORKERS]
 
 FIRST: folder with results of tools.solve_drives. DRIVES, LOOPS: as there. Writes OUT/whole/NAME_SEED.npz with the same entries. A drive
 whose camera was found to be right is taken over as it is. Else the path with the camera check (bent) and what belongs to it are those of
 the last look, and look_paths, look_numbers and look_seconds tell about every look. After an interruption it goes on with the next look.
+
+With the rule's key photos every drive is looked at again, and all its photos take part. The poses of all photos then stand in `all`, and
+look_paths tells about all photos, too. look_angles: part by which the loops found the scale of all angles off, after each look.
 """
 import os
 import sys
@@ -16,6 +19,7 @@ import numpy as np
 from tools.record_drives import Route, Source
 from tools.solve_drives import loops_of, solution
 from visual_slam.drive_record import unit
+from visual_slam.key_photos import at_photos
 from visual_slam.second_look import again
 from visual_slam.whole_drive import Weights
 
@@ -30,25 +34,38 @@ def main(out, first, drives, loops, name, seed, workers=4):
     part = file.with_suffix('.part.npz')  # after each look
     with np.load(part if part.exists() else Path(first)/'whole'/file.name) as z:
         row = {k: z[k] for k in z.files}
-    if row['used']:
-        r = Route(name)
+    r, wrong = Route(name), bool(row['used'])
+    if wrong or r.keys:
+        ties, best, more = [] if tag else loops_of(loops, name, seed), 'bent' if wrong else 'path', {}
         with np.load(Path(drives)/f'{name}_{seed}.npz') as z:
             driven, size = z['path'], unit(z['ground']) if 'ground' in z.files else 1
+        if r.keys:
+            with np.load(r.picked) as z:
+                every = lambda path: at_photos(path, z['keys'], z['motions'])
+                driven, first = every(driven), every(row[best])
+            ties, best, more = [(r.keys[a], r.keys[b], *x) for a, b, *x in ties], 'all', dict(keys=r.keys)
+        else:
+            first = row[best]
         if 'look_paths' not in row:
-            row.update(look_paths=row['bent'][None], look_numbers=row['numbers'][None], look_seconds=row['seconds'][None], stays=False)
+            row.update(look_paths=first[None], look_numbers=row['numbers'][None], look_seconds=row['seconds'][None], stays=False, **dict(look_angles=np.zeros(1)) if r.keys else {})
+        if r.keys:
+            more['angles'] = float(row['look_angles'][-1])
         start = time.perf_counter()
         if not row['stays']:
-            for new, stays in again(row['bent'], row['numbers'], r.camera, Source(name, seed), [] if tag else loops_of(loops, name, seed), seed, bool(r.keys),
+            for new, stays in again(row['look_paths'][-1], row['numbers'] if wrong else None, r.camera, Source(name, seed, bool(r.keys)), ties, seed, False,
                                     Weights().sized(size), int(workers), '/dev/shm' if os.path.isdir('/dev/shm') else None,
-                                    lambda text: print(name, seed, text, flush=True), len(row['look_paths'])):
+                                    lambda text: print(name, seed, text, flush=True), len(row['look_paths']), **more):
                 seconds, start = time.perf_counter()-start, time.perf_counter()
-                row.update(solution('bent', new, driven), numbers=new.bent, leash=new.leash, stays=stays, look_paths=np.r_[row['look_paths'], new.path[None]],
-                           look_numbers=np.r_[row['look_numbers'], new.bent[None]], look_seconds=np.r_[row['look_seconds'], seconds])
+                numbers = dict(numbers=new.bent, leash=new.leash) if wrong else {}
+                if r.keys:
+                    numbers['look_angles'] = np.r_[row['look_angles'], new.angles]
+                row.update(solution(best, new, driven), **numbers, stays=stays, look_paths=np.r_[row['look_paths'], new.path[None]],
+                           look_numbers=np.r_[row['look_numbers'], numbers.get('numbers', row['numbers'])[None]], look_seconds=np.r_[row['look_seconds'], seconds])
                 save(part, row)
         row['seconds'] = row['look_seconds'].sum()
     save(file, row)
     part.unlink(missing_ok=True)
-    print(f"done {name} {seed}{tag}: "+(f"{len(row['look_paths'])} looks, {row['seconds']:.0f} s" if row['used'] else 'camera is right, taken over'))
+    print(f"done {name} {seed}{tag}: "+(f"{len(row['look_paths'])} looks, {row['seconds']:.0f} s" if wrong or r.keys else 'camera is right, taken over'))
 
 
 def save(file, row):

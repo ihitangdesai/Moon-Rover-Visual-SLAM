@@ -137,9 +137,11 @@ class Route(relief_run.Route):
         self.keys, self.count, self.times = keys, len(keys), [self.times[n] for n in keys]
 
     def photo(self, k):
-        if self.keys is not None:
-            k = self.keys[k]
-        pair = self.lab.photos(k) if self.route == LAB else super().photo(k)
+        return self.any_photo(k if self.keys is None else self.keys[k])
+
+    def any_photo(self, n):
+        """With the rule's key photos: photo n of the recording, whether it is one of them or not."""
+        pair = self.lab.photos(n) if self.route == LAB else super().photo(n)
         if self.bent:
             pair = [cv.remap(x, at, None, cv.INTER_LANCZOS4, borderMode=cv.BORDER_REPLICATE) for x, at in zip(pair, self.bent)]
         return pair
@@ -193,17 +195,22 @@ def _opened(name):
 
 
 class Source:
-    """What a second look needs of a route. Every process opens it by itself."""
+    """What a further look needs of a route. Every process opens it by itself. every: k counts all photos, not only the rule's key photos."""
 
-    def __init__(self, name, seed):
-        self.name, self.seed = name, int(seed)
+    def __init__(self, name, seed, every=False):
+        self.name, self.seed, self.every = name, int(seed), every
 
     def photo(self, k):
-        return _opened(self.name).photo(k)
+        r = _opened(self.name)
+        return r.any_photo(k) if self.every else r.photo(k)
 
     def points(self, k):
-        """Left pixels where ASIFT's motions to keyframe k and from it had points."""
+        """Left pixels where ASIFT's motions to keyframe k and from it had points. Between the key photos there are none."""
         r, out = _opened(self.name), [np.zeros((0, 2))]
+        if self.every:
+            if k not in r.keys:
+                return out[0]
+            k = r.keys.index(k)
         for n, columns in ((k, slice(4, 6)), (k+1, slice(2))):
             if 0 < n < r.count:
                 with np.load(r.motion(n)) as z:
@@ -334,7 +341,7 @@ def main(out, name, seed, live=''):
         print('already complete', name, seed)
         return
     cv.setNumThreads(1)
-    drive(r, file, int(seed), live, dense=bool(r.keys))  # as KeyframeStereoVO with the rule
+    drive(r, file, int(seed), live)
     print('done', name, seed)
 
 

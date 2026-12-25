@@ -83,7 +83,18 @@ class PickedPhotoTests(unittest.TestCase):
             self.assertAlmostEqual(motions[n][0, 3], (x[n]-x[key[n]])*.31/38, delta=.001)
         r = Route('Moon_2_rule')
         self.assertEqual((r.count, r.times), (len(keys), [1000+n for n in keys]))
-        np.testing.assert_array_equal(r.photo(1)[0], cv.imread(str(self.root/f'lusnar/Moon_2/image0/color/{1000+keys[1]}.png'), 0))
+        right = cv.imread(str(self.root/f'lusnar/Moon_2/image0/color/{1000+keys[1]}.png'), 0)
+        np.testing.assert_array_equal(r.photo(1)[0], right)
+        r.motion(1).parent.mkdir(parents=True)
+        np.savez(r.motion(1), used7=np.arange(12.).reshape(2, 6))
+        record_drives._opened.cache_clear()
+        self.addCleanup(record_drives._opened.cache_clear)
+        picked, every = (record_drives.Source('Moon_2_rule', 7, x) for x in (False, True))  # what the further looks see, of key photos and of all photos
+        np.testing.assert_array_equal(every.photo(keys[1])[0], right)
+        np.testing.assert_array_equal(picked.photo(1)[0], right)
+        for n in range(24):
+            np.testing.assert_array_equal(every.points(n), picked.points(keys.index(n)) if n in keys else np.zeros((0, 2)))
+        self.assertEqual([len(picked.points(k)) for k in (0, 1)], [2, 2])
 
     def test_what_is_known_from_earlier_studies_is_used_again(self):
         (self.root/'picked').mkdir()

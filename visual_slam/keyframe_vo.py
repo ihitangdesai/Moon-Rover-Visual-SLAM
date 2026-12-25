@@ -84,7 +84,7 @@ class KeyframeStereoVO:
     def __init__(self, left, right, workers=8, seed=42, every=5, pnp_recovery=True, window=0, reach=3, relief=False, loops=None, whole=None,
                  choose=False, **kwargs):
         """relief: refine the window with patches of ground. The image centre must then be right to a small fraction of a pixel.
-        choose: the rule of key_photos.py picks the keyframes, with more far patches in each. The photos between are followed with patches, without ASIFT.
+        choose: the rule of key_photos.py picks the keyframes. The photos between are followed with patches, without ASIFT.
         loops: arguments of LoopCloser (drift, start, folder), or None for no loop closure.
         whole: arguments of DriveCloser (start, folder), or None. The whole drive is then weighed at once by finish(), with its own loops.
         """
@@ -100,7 +100,7 @@ class KeyframeStereoVO:
         if choose and (every != 1 or not relief):
             raise ValueError('The rule for keyframes needs relief patches, and every=1')
         self.seed, self.every, self.window, self.reach = seed, every, window, reach
-        self.relief = ReliefWindow(self.core.camera, seed, window, dense=choose) if relief else None
+        self.relief = ReliefWindow(self.core.camera, seed, window) if relief else None
         self.frames, self.matches = [], []  # the window: keyframes, and (older id, newer id, pixels) between them
         self.window_kept = 0  # windows that did not converge and kept the plain motion
         self.key = self.previous = None
@@ -174,7 +174,7 @@ class KeyframeStereoVO:
 
     def _start_relief(self, now, view):
         """now is the first keyframe of a segment."""
-        self.relief = ReliefWindow(self.core.camera, self.seed, self.window, dense=self.choose)
+        self.relief = ReliefWindow(self.core.camera, self.seed, self.window)
         self.relief.add(view)
         self.frames = [now]
 

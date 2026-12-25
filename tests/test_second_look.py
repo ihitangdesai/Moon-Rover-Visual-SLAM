@@ -9,8 +9,9 @@ from tests.test_relief import CAMERA, KEYS, SIZE, drive
 from tools.record_drives import bending, planted
 from visual_slam.drive_record import DriveRecord
 from visual_slam.relief import ReliefWindow, prepare
-from visual_slam.second_look import Straight, checked, measure
-from visual_slam.whole_drive import Bend, WholeDrive
+from visual_slam import second_look
+from visual_slam.second_look import Straight, again, checked, measure, targets
+from visual_slam.whole_drive import Bend, Result, WholeDrive, scaled
 
 SHAPE = SIZE[::-1]
 STILL = np.zeros(34)
@@ -95,6 +96,72 @@ class SecondLookTests(unittest.TestCase):
             two = measure(Source(), path, CAMERA, STILL, workers=2)
         for name in one:
             np.testing.assert_array_equal(one[name], two[name])
+
+    def test_all_photos_reach_as_far_as_the_key_photos_do(self):
+        keys = [0, 4, 6, 14, 20]  # more of them where the rover turns
+        self.assertEqual(targets(0, keys, (1, 2, 3)), {1: 0, 4: 1, 6: 2, 14: 3})
+        self.assertEqual(targets(10, keys, (1, 2, 3)), {11: 0, 17: 1})  # half way between two of them, and so are its targets
+        self.assertEqual(targets(19, keys, (1, 2)), {20: 0})  # the last one is nearer than one key photo
+        for n in range(5):  # with every photo a key photo, as before
+            self.assertEqual(targets(n, range(6), (1, 2, 3)), {n+gap: gap for gap in (1, 2, 3) if n+gap < 6})
+
+    def test_every_photo_takes_part_beside_the_key_photos(self):
+        """Here every second photo is a key photo."""
+        path, keys = record()[0], list(range(0, KEYS, 2))
+        got = measure(Source(), path, CAMERA, STILL, keys=keys)
+        host = np.repeat(np.arange(KEYS-1), np.diff(got['v0']))
+        self.assertTrue((np.diff(got['p0']) > 50).all())  # each photo has patches of its own
+        for h in range(KEYS-1):
+            found, asked = {h+g for g in got['gap'][host == h].tolist()}, targets(h, keys, second_look.REACH)
+            self.assertLessEqual(found, set(asked))  # far on only far patches are left, and not every photo shows some
+            self.assertLessEqual({t for t, gap in asked.items() if gap <= 2}, found)
+        with mock.patch('visual_slam.second_look.SHARE', 3):
+            two = measure(Source(), path, CAMERA, STILL, workers=2, keys=keys)
+        for name in got:
+            np.testing.assert_array_equal(got[name], two[name])
+        truth = drive()[0]
+        with WholeDrive(got, path, CAMERA) as whole:
+            end = np.linalg.inv(truth[0]) @ truth[-1]
+            self.assertLess(np.linalg.norm(whole.solve().path[-1][:3, 3]-end[:3, 3]), .02)
+
+    def test_the_loops_correct_the_scale_of_angles_from_look_to_look(self):
+        """With all photos only. Each look measures with the camera that the last one found."""
+        said, seen, asked = [.004, -.001, 0.], [], []
+
+        class Whole:
+            def __init__(self, data, driven, camera, weights, *_):
+                self.camera, self.noise = camera, weights.noise
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                pass
+
+            def scale(self, loops, start, bend, bent):
+                asked.append(loops)
+                return said.pop(0)
+
+            def solve(self, loops, start, bend, bent):
+                seen.append((self.camera[0]/CAMERA[0]-1, self.noise))
+                P = start.copy()
+                P[-1, 0, 3] += 1 if said else 0  # it moves until the loops are content
+                return Result(P, np.zeros(0), np.zeros(0), 0., 0., 0., [], loops, [])
+        far = np.repeat(np.eye(4)[None], 9, 0)
+        far[:, 2, 3] = np.arange(9)*10
+        with mock.patch.object(second_look, 'WholeDrive', Whole), mock.patch.object(second_look, 'measure', return_value=dict(pix=[])) as measured:
+            looks = list(again(far, None, CAMERA, None, ['loop'], keys=[0, 4, 8]))
+            both = 1.004*.999-1
+            np.testing.assert_allclose([x.angles for x, _ in looks], [.004, both, both], atol=1e-12)
+            np.testing.assert_allclose([x for x, _ in seen], [.004, both, both], atol=1e-12)
+            np.testing.assert_allclose([x.args[2][0]/CAMERA[0]-1 for x in measured.call_args_list], [0, .004, both], atol=1e-12)
+            self.assertEqual(([stays for _, stays in looks], seen[0][1], asked), ([False, False, True], second_look.NOISE, [['loop']]*3))
+            for more in (dict(loops=['loop']), dict(keys=[0, 4, 8])):  # only key photos, or no loops: nobody is asked
+                said[:], asked[:] = [.004], []
+                next(again(far, None, CAMERA, None, **more))
+                self.assertEqual(asked, [])
+            self.assertEqual(next(again(far, None, CAMERA, None, keys=[0, 4, 8], angles=.002))[0].angles, .002)
+            self.assertEqual(measured.call_args.args[2], scaled(CAMERA, .002))
 
     def test_a_drive_with_a_right_camera_is_not_looked_at_again(self):
         path, data = record()

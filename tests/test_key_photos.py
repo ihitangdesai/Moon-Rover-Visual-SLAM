@@ -100,7 +100,6 @@ class PipelineTests(unittest.TestCase):
         only = self.moon(every=1, relief=True)  # the same as if there were no other photos
         for k in keys:
             np.testing.assert_allclose(only.push(k, k, *photos[k]).pose, given[k].pose, atol=1e-9)
-            only.relief.dense = True  # as with the rule
         got = vo.finish()
         self.assertEqual(list(got), list(range(len(photos))))
         again = make()

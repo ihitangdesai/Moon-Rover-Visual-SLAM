@@ -18,6 +18,7 @@ from tools.find_returns import level, make_layer
 from tools.record_drives import BACK, PLANTED, RESULTS, RULE, USED, Route
 from tools.relief_run import SEEDS, STEP
 from visual_slam.drive_record import apart
+from visual_slam.key_photos import at_photos
 
 FALSE = .15  # m between a step and the true one
 BUS = 2600, 2660, .5  # KITTI 05: an oncoming bus turned the path between these photos, and the degrees that count
@@ -317,12 +318,6 @@ KEYS = ROADS+('Moon_5',)+tuple(f'Moon_{k}_open' for k in range(1, 6))
 CLEAR = .2  # amendment 15: one seed alone ends the stage if a drive is so much worse than today's seeds on average
 
 
-def at_photos(path, keys, motions, every):
-    """Poses of every so many photos of a drive, from the poses of its key photos. motions: from each photo to the key photo before it."""
-    before = np.searchsorted(keys, np.arange(len(motions)), 'right')-1
-    return (path[before] @ motions)[::every]
-
-
 def judge_keys(rows):
     """rows: {route, with _open for no loops: [per seed: dict(today, rule: errors, false: loops)]}."""
     marks = {f'{n} not worse': not any(worse([r['today'][k] for r in v], [r['rule'][k] for r in v]) for k in ('fit', 'laid')) for n, v in rows.items()}
@@ -369,10 +364,12 @@ def count_false(out, name, seed):
 
 def of_rule(out, name, seed, plain=False):
     """As result, for a drive with the rule's key photos: its poses at today's key photos."""
-    r = Route(split(name)[0]+RULE)
+    r, (route, end) = Route(split(name)[0]+RULE), split(name)
     path, more = result(out, name, seed, plain, RULE)
-    with np.load(r.picked) as z:
-        return at_photos(path, z['keys'], z['motions'], 1 if r.road else STEP), dict(more, keys=len(z['keys']), photos=len(z['motions']))
+    every = 1 if r.road else STEP
+    with np.load(r.picked) as z, np.load(Path(out)/'whole'/f'{route}{RULE}_{seed}{end}.npz') as found:
+        path = found['all'][::every] if 'all' in found.files and not plain else at_photos(path, z['keys'], z['motions'], every)
+        return path, dict(more, keys=len(z['keys']), photos=len(z['motions']))
 
 
 def report_loops(out, *seeds):
