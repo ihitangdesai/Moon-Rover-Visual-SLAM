@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run every test file, a few at a time. Prints failures in full and exits non-zero if there are any.
 set -u
+[ $# -eq 0 ] || { echo "Runs every test and takes no arguments. JOBS=2 tools/check.sh runs two files at a time instead of eight."; exit 2; }
 cd "$(dirname "$0")/.."
 export MPLBACKEND=Agg PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
 logs=$(mktemp -d)
