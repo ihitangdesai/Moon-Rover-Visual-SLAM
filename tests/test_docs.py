@@ -16,7 +16,7 @@ class DocsTests(unittest.TestCase):
 
     def test_every_study_is_indexed(self):
         index = (ROOT/'docs/EXPERIMENTS.md').read_text()
-        other = {'README.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'CLAUDE.md', 'HANDOVER.md'}
+        other = {'README.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'CLAUDE.md', 'HANDOVER.md', 'RECOMMENDATIONS.md'}
         missing = [p.name for p in ROOT.glob('*.md')
                    if p.name not in other and not p.name.endswith('_PLAN.md') and f'../{p.name})' not in index]
         self.assertEqual(missing, [])
