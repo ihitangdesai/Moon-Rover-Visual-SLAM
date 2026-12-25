@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 import cv2 as cv
@@ -15,6 +16,7 @@ from visual_slam.key_photos import Follower, at_photos, from_last, taking_part
 from visual_slam.keyframe_vo import LIMIT
 from visual_slam.loop_rule import OneRule
 from visual_slam.relief import ALIKE, likeness, prepare
+from visual_slam.second_look import again
 from visual_slam.whole_drive import Weights
 
 
@@ -132,6 +134,39 @@ class PipelineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.moon(every=2, relief=True, choose=True)
         self.assertEqual(vo.core.adaptive_params.params[LIMIT], 30000)  # a car drives further between two such keyframes than the usual limit allows
+
+
+    def test_with_the_photos_at_hand_all_of_them_are_looked_at_again(self):
+        """The same as step by step, whatever the frames are called, and also after an interruption."""
+        true, photos = slow_drive()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        names, asked, points, state = [5+3*k for k in range(len(photos))], set(), {}, None
+        make = lambda: self.moon(every=1, relief=True, choose=True, whole=dict(start=rover(0, 0, 0), folder=folder.name))
+        photo = lambda name: asked.add(name) or photos[names.index(name)]
+        vo, plain = make(), self.moon(every=1, relief=True)
+        for k, (name, pair) in enumerate(zip(names, photos)):
+            if vo.push(name, name, *pair).method == 'Ground patches':
+                continue
+            plain.push(k, k, *pair)  # only the keyframes, for ASIFT's points
+            points[k] = [plain.core.used[:, 4:6]] if points else []
+            if len(points) > 1:
+                points[list(points)[-2]].append(plain.core.used[:, :2])
+            if len(points) == 4:
+                state, at = self.stored(vo.state()), k
+        once, keys, close = vo.finish(), list(points), vo.whole
+        got = vo.finish(photo)
+        self.assertEqual((list(got), asked), (names, set(names)))
+        source = SimpleNamespace(photo=lambda k: photos[k], points=lambda k: np.concatenate([np.zeros((0, 2)), *points.get(k, [])]))
+        *_, (want, stays) = again(np.linalg.inv(rover(0, 0, 0)) @ np.array(list(once.values())), None, vo.core.camera, source, keys=keys, weights=close.weights.sized(unit(close.record.ground)))
+        np.testing.assert_allclose(np.array(list(got.values())), rover(0, 0, 0) @ want.path, atol=1e-9)
+        off = [max(np.linalg.norm((np.linalg.inv(rover(0, 0, 0)) @ P-Q)[:3, 3]) for P, Q in zip(x.values(), true)) for x in (once, got)]
+        self.assertLess(off[1], max(off[0], .005))
+        other = make()
+        other.restore(state, [(i, i, *photos[names.index(i)]) for i in state['ids']])
+        for name, pair in list(zip(names, photos))[at+1:]:
+            other.push(name, name, *pair)
+        np.testing.assert_allclose(np.array(list(other.finish(photo).values())), np.array(list(got.values())), atol=1e-9)
 
 
 class SizeTests(unittest.TestCase):

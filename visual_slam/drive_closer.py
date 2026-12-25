@@ -1,7 +1,8 @@
 """The whole drive inside KeyframeStereoVO: keeps what the ground patches saw, finds places seen before, and weighs all of it at once.
 
 Off by default. See GLOBAL_BA_PLAN.md. What push() gives out never changes. Loops are looked for once the window has left a
-keyframe alone, so four keyframes late, on the path with false steps mended. finish() returns the better path afterwards.
+keyframe alone, so four keyframes late, on the path with false steps mended. finish() returns the better path afterwards. If it
+can have the photos again, it looks at the whole drive once more: see second_look.py.
 """
 import pickle
 
@@ -9,9 +10,27 @@ import numpy as np
 
 from visual_slam.drift import LUNAR
 from visual_slam.drive_record import DriveRecord, unit
+from visual_slam.key_photos import at_photos, from_last, taking_part
 from visual_slam.loop_closer import LoopCloser
 from visual_slam.loop_rule import OneRule, OneRuleLayer
+from visual_slam.second_look import again
 from visual_slam.whole_drive import Weights, WholeDrive
+
+NONE = np.zeros((0, 2), np.float32)
+
+
+class Photos:
+    """What a further look needs. photos: function that gives the photo pair of a frame id. ids: of the frames that take part. pixels: {number in ids:
+    left pixels where ASIFT's motions from it and to it had points}."""
+
+    def __init__(self, photos, ids, pixels):
+        self.photos, self.ids, self.pixels = photos, ids, pixels
+
+    def photo(self, k):
+        return self.photos(self.ids[k])
+
+    def points(self, k):
+        return self.pixels.get(k, NONE)
 
 
 class DriveCloser:
@@ -22,6 +41,7 @@ class DriveCloser:
         self.vo, self.weights, self.workers, self.temporary = vo, weights, workers, temporary
         self.loops, self.record = LoopCloser(vo, drift, start, folder, rules, layer=OneRuleLayer), DriveRecord(vo.core.camera)
         self.points = {}  # of the keyframes that the window may still move, by number
+        self.used = []  # for each keyframe the pixels of ASIFT's motion to it, in the left photo of the one before and in its own
         self.between = []  # ordinary frames: frame id, number of the keyframe before, motion from the frame's camera to that keyframe's
         self.active = True  # False after a loss: what comes later has no known relation to the drive so far
         self.solved = None  # the result, after finish()
@@ -43,11 +63,12 @@ class DriveCloser:
     def ids(self):
         return self.loops.ids[:len(self.path)]
 
-    def add(self, now):
-        """now: the newest keyframe, which the window has just taken in."""
+    def add(self, now, used=np.zeros((0, 8))):
+        """now: the newest keyframe, which the window has just taken in. used: pixels of the motion to it from the one before."""
         if not self.active:
             return
         self.loops.store(now)
+        self.used.append((used[:, :2].astype(np.float32), used[:, 4:6].astype(np.float32)))
         self.points[len(self.loops.ids)-1] = np.array(now['points'][0], np.float32).reshape(-1, 3)/1000
         self.record.add(self.vo.relief, now['images'])
         self._search()
@@ -79,26 +100,43 @@ class DriveCloser:
             self._search()
             self.active = False
 
-    def finish(self):
-        """At the end of the drive. Returns {frame id: camera pose in the world of start} for all frames up to a loss."""
+    def finish(self, photos=None, say=None):
+        """At the end of the drive. Returns {frame id: camera pose in the world of start} for all frames up to a loss.
+
+        photos: function that gives the photo pair of a frame id once more. Then the drive is looked at again until its path stays, which is more
+        accurate, but takes far longer. With the rule for keyframes all photos take part, else the keyframes, and only if the camera's file is wrong.
+        With several workers it is sent to other processes, so it must be picklable. say: gets a line of text now and then.
+        """
         self.close()
-        weights = self.weights.sized(unit(self.record.ground))
-        with WholeDrive(self.record.arrays(), self.record.path, self.vo.core.camera, weights, self.workers, self.temporary) as whole:
-            layer = self.loops.layer
-            self.solved, *_ = whole.checked([(*x[:3], held) for x, held in zip(layer.counted(), layer.firmness(self.vo.core.camera))])
-        keys = {i: self.start @ P for i, P in zip(self.loops.ids, self.solved.path)}
-        return dict(sorted({**{i: self.start @ self.solved.path[k] @ M for i, k, M in self.between}, **keys}.items()))
+        camera, weights, layer = self.vo.core.camera, self.weights.sized(unit(self.record.ground)), self.loops.layer
+        loops = [(*x[:3], held) for x, held in zip(layer.counted(), layer.firmness(camera))]
+        with WholeDrive(self.record.arrays(), self.record.path, camera, weights, self.workers, self.temporary, say) as whole:
+            self.solved, plain, _ = whole.checked(loops)
+        ids, motions = zip(*sorted([(i, np.eye(4)) for i in self.loops.ids]+[(i, M) for i, _, M in self.between], key=lambda x: x[0]))
+        ids, motions = np.array(ids), np.array(motions)
+        keys, bent = np.searchsorted(ids, self.loops.ids), None if self.solved is plain else self.solved.bent
+        path, rule = at_photos(self.solved.path, keys, motions), self.vo.choose
+        if photos and len(keys) > 1 and (rule or bent is not None):
+            some = taking_part(keys, len(ids)) if rule else keys
+            place, since = np.searchsorted(some, keys), from_last(motions, some)
+            pixels = {k: np.concatenate([own, *(self.used[n+1][:1] if n+1 < len(keys) else ())]) for n, (k, (_, own)) in enumerate(zip(place.tolist(), self.used))}
+            source, loops = Photos(photos, ids[some].tolist(), pixels), [(place[a], place[b], *x) for a, b, *x in loops]
+            for self.solved, _ in again(path[some], bent, camera, source, loops, self.vo.seed, False, weights, self.workers, self.temporary, say,
+                                        **dict(keys=place) if rule else {}):
+                pass
+            path = at_photos(self.solved.path, some, since)
+        return {i: self.start @ P for i, P in zip(ids.tolist(), path)}
 
     def state(self):
         """What restore needs, besides the folder."""
         layer = self.loops.layer
-        own = dict(record=self.record, points=self.points, between=self.between, repeat=layer.repeat, mistakes=layer.mistakes, right=layer.right, active=self.active)
+        own = dict(record=self.record, points=self.points, used=self.used, between=self.between, repeat=layer.repeat, mistakes=layer.mistakes, right=layer.right, active=self.active)
         return dict(self.loops.state(), own=np.frombuffer(pickle.dumps(own, protocol=5), np.uint8))
 
     def restore(self, state):
         """state: from state(), of a run on this computer. It is unpickled, so never take one from somewhere else."""
         own = pickle.loads(state['own'].tobytes())
         self.loops.restore({k: v for k, v in state.items() if k != 'own'})
-        self.record, self.points, self.between, self.active = (own[k] for k in ('record', 'points', 'between', 'active'))
+        self.record, self.points, self.used, self.between, self.active = (own[k] for k in ('record', 'points', 'used', 'between', 'active'))
         for name in ('repeat', 'mistakes', 'right'):
             setattr(self.loops.layer, name, own[name])

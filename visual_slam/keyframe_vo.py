@@ -235,9 +235,10 @@ class KeyframeStereoVO:
         closer = self.loops or self.whole
         return closer.corrected(now['camera']) if closer else None
 
-    def finish(self):
-        """With whole: the drive has ended. Returns the best path of all frames, {frame id: camera pose in the world of whole's start}."""
-        return self.whole.finish()
+    def finish(self, photos=None, say=None):
+        """With whole: the drive has ended. Returns the best path of all frames, {frame id: camera pose in the world of whole's start}. More accurate, but
+        slower, if it can have the photos again. photos: function that gives the pair of a frame id. See DriveCloser."""
+        return self.whole.finish(photos, say)
 
     def _follow(self, frame_id, timestamp_ns, left, right, start):
         """The estimate for a photo that still shows enough ground of the last keyframe, or None if it must become the next one."""
@@ -342,7 +343,7 @@ class KeyframeStereoVO:
                 stages['loops'] = time.perf_counter()-mark
             if self.whole:
                 mark = time.perf_counter()
-                self.whole.add(now)
+                self.whole.add(now, used if len(self.frames) > 1 and self.frames[-2] is key else used[:0])
                 stages['loops'] = time.perf_counter()-mark
         elif self.whole:
             self.whole.frame(frame_id, now['camera'])
