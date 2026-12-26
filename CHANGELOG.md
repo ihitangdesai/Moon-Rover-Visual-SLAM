@@ -2,6 +2,25 @@
 
 Newest first. Git history has the detail.
 
+## 2026-12-26
+- **Step 4c done, global bundle adjustment in the pipeline,** off by default: `live_run ... all`, or `KeyframeStereoVO(window=5, relief=True, every=1, choose=True, whole=...)`. At the end of a drive the whole path, all patches of ground, the loops and the camera's calibration are solved together, then all photos are looked at again. It equals the tested offline path, resumes, and works with the live page.
+- **Final test passed, 6 of 6 marks,** on two drives never used before. Average error after the best fit: KITTI 07 from 1.60 to .69 m, a Moon laboratory from 9.1 to 4.6 cm. All 61 loops on the road were right.
+- **Known weakness:** a single wrong step can go unnoticed. On KITTI 07 a truck crosses in front of the car, and the path is 2.3 m off within one second. In the laboratory two of five runs take a wrong step of 6 to 7 cm on gravel that looks alike everywhere. Published results on KITTI 07 are better than ours. Next step.
+- **Sixth code review:** 6 findings, all in tools and in the live page, all fixed with a test. No result changed. The live page now also shows photos that are only followed, and a photo that cannot be read for a moment no longer costs a whole drive.
+- **Found while building it in:** on KITTI 06 the finished program first ended .49 mm away from the tested tools. The points behind every loop had been rounded in another order, which changed the loops' weights in the 8th digit, and every further look at the photos enlarges such a difference. A second, smaller rounding turned up on the way. Both fixed, each with a test.
+- **A fault in the test tools, found the same way:** on the Moon they looked for loops with 3D points from older files, computed with the middle of the photo half a pixel off. The program itself never did. On Moon 5 the two were .80 mm apart. With right points they agree there as well (2,231,306 views, 1,599 photos). Repaired, with a test. No number in the README depends on it.
+- **Progress page** for long runs, on the own computer only: `python -m tools.progress PLAN.json`.
+
+## 2026-12-25
+- **One rule for the key photos** instead of every fifth photo: a new one when less than 35% of the last one's ground is found again. All 10 marks passed on the used drives, average error after the best fit 32% lower than before.
+- **Found:** the true path of KITTI looks about a quarter of a degree away from where the camera looked. Measured on one road and taken out on another of the same day, it lowers KITTI's own measure of our error there by over 40%.
+
+## 2026-12-24
+- **The program checks its own camera:** a lens or a camera that differs from its file is noticed and corrected from the photos of the drive. First attempt failed (13 of 17 marks), passed after the patches were measured again with straightened photos.
+- **The whole drive in one calculation:** first attempt failed (30 of 34 marks), the second passed.
+- **One rule for loops** on the Moon and on roads: first attempt failed (12 of 15 marks), the second passed.
+- **False steps** are noticed by a second look, and mended. KITTI 05 had up to three per run, now none.
+
 ## 2026-12-23
 - **Fifth code review:** 5 findings in the new drift method. Four were gaps in its test tool and are fixed. One is a known limit: a very dark photo pauses the shared refinement for up to four key photos. The method and its results are unchanged.
 - **New method in the pipeline,** off by default: `KeyframeStereoVO(window=5, relief=True)`, or `live_run ... relief`. It equals the tested offline path over a whole drive of 1,599 photos, resumes, and works with the live page. With too few patches, for example in deep shadow, ASIFT's motion is kept.

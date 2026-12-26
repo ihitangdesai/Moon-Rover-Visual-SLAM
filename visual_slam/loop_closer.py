@@ -41,13 +41,15 @@ def save(file, features, stereo):
 
 
 class LoopCloser:
-    """drift: a DriftModel. start: pose of the first camera on a level rover, metres, world z vertical. folder: for the keyframes."""
+    """drift: a DriftModel. start: pose of the first camera on a level rover, metres, world z vertical. folder: for the keyframes.
+    layer: the class that decides about loops, LoopLayer or one of its kind."""
 
-    def __init__(self, vo, drift, start, folder, rules=Rules(), keep=120):
+    def __init__(self, vo, drift, start, folder, rules=Rules(), keep=120, layer=LoopLayer):
         if importlib.util.find_spec('gtsam') is None:  # otherwise the run would only fail at its first loop
             raise ImportError('Loop closure needs GTSAM: pip install gtsam')
         self.vo, self.drift, self.start, self.folder, self.rules, self.keep = vo, drift, np.array(start, float), Path(folder), rules, keep
         self.folder.mkdir(parents=True, exist_ok=True)
+        self.kind = layer
         self.ids, self.near, self.layer, self.shape = [], {}, None, None
         self.active = True  # False after a loss: what comes later has no known relation to the path so far
 
@@ -65,14 +67,18 @@ class LoopCloser:
         """window: keyframes of the local map, now being the last. Some may be unknown here, after a fallback to an ordinary frame."""
         if not self.active:
             return
-        if self.layer is None:
-            self._begin(now['images'][0].shape)
-        save(self.file(now['id']), now['features'], {self.vo.seed: (now['matches'], now['points'])})
         known = [f for f in window if f is not now and f['id'] in self.ids[-self.vo.window:]]
-        self.ids.append(now['id'])
+        self.store(now)
         if [f['id'] for f in known] != self.ids[-1-len(known):-1]:
             raise RuntimeError('The window does not follow the keyframes seen so far')
         self.layer.add([self.start @ f['camera'] for f in known+[now]], np.array(now['points'][0], float).reshape(-1, 3)/1000)
+
+    def store(self, now):
+        """Keeps what a later match with keyframe now needs."""
+        if self.layer is None:
+            self._begin(now['images'][0].shape)
+        save(self.file(now['id']), now['features'], {self.vo.seed: (now['matches'], now['points'])})
+        self.ids.append(now['id'])
 
     def corrected(self, camera):
         """Corrected pose of the newest frame, from its pose without loops."""
@@ -85,7 +91,7 @@ class LoopCloser:
 
     def _begin(self, shape):
         self.shape = tuple(int(x) for x in shape[:2])  # colour photos have a third size
-        self.layer = LoopLayer(self.drift, self._measure, self.vo.core.camera[0], self.shape[::-1], self.rules)
+        self.layer = self.kind(self.drift, self._measure, self.vo.core.camera[0], self.shape[::-1], self.rules)
 
     def _frame(self, k):
         """A stored keyframe with what matching needs: all left features, and the right pixels that have a match."""
@@ -122,7 +128,7 @@ class LoopCloser:
         self.ids, self.active, s = [int(i) for i in state['ids']], bool(state['active']), self.layer
         join = lambda pairs, motions: [(int(n), int(o), np.array(M)) for (n, o), M in zip(pairs, motions)]
         points = []
-        for i in self.ids:
+        for i in self.ids[:len(state['input'])]:  # a keyframe may be stored before the layer gets it
             with np.load(self.file(i)) as z:
                 points.append(z[f'p{self.vo.seed}']/1000)
         s.resume(state['input'], state['path'], points, join(state['pairs'], state['motions']),

@@ -13,7 +13,7 @@ import cv2 as cv
 from tools.live_view import LUSNAR, LiveView
 from tools.lunar_run import LEFT, RIGHT
 from tools.recordings import check_settings
-from tools.stream_replay import quiet
+from tools.stream_replay import SPARE, quiet
 from tools.viewdata import watch
 from visual_slam.keyframe_vo import KeyframeStereoVO
 
@@ -44,7 +44,7 @@ def main(out, name, first, last, live='', workers=4, detector='precise'):
     begin = finished(file, first)
     root = LUSNAR/name
     names = sorted(p.name for p in (root/'image0/color').glob('*.png'))
-    vo = quiet(KeyframeStereoVO, LEFT, RIGHT, workers=int(workers), output_dir='/tmp/claude-1000/keyframe_vo',
+    vo = quiet(KeyframeStereoVO, LEFT, RIGHT, workers=int(workers), output_dir=SPARE,
                triangulation_backend='manual', precise_sift=detector == 'precise')
     seen = watch(vo.core)
     view = LiveView(vo, seen, name, begin, last, (1024, 1024), 610.17784, .31, 20) if live else None

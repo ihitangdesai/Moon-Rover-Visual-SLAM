@@ -68,9 +68,13 @@ class LoopLayer:
             while len(self.path) < len(self.input):
                 k = len(self.path)
                 self.path.append(self.path[-1] @ np.linalg.inv(self.input[k-1]) @ self.input[k])
+        self._check()
         if search:
             self._search()
         return self.path[-1]
+
+    def _check(self):
+        """Runs for every keyframe, before the search."""
 
     @staticmethod
     def _few(points):
@@ -94,14 +98,23 @@ class LoopLayer:
         ahead = P[new][:2, 2]/np.linalg.norm(P[new][:2, 2])
         found = []
         for old in np.flatnonzero((left >= r.driven) & (limits > 0) & (np.linalg.norm(p[:, :2]-p[new, :2], axis=1) < 45)):
-            share, move = 0., limits[old]
+            shares, move = [], limits[old]
             for step in ((0, 0), move*ahead, -move*ahead, move*np.array([-ahead[1], ahead[0]]), move*np.array([ahead[1], -ahead[0]])):
                 there = P[new].copy()
                 there[:2, 3] += step
-                share = max(share, float(seen(self.points[old], P[old], there, self.focal, self.size, r.similar).mean()))
-            if share >= r.share:
-                found.append((share, int(old)))
-        return [old for _, old in sorted(found, key=lambda x: (-x[0], x[1]))[:r.tries]]
+                shares.append(float(seen(self.points[old], P[old], there, self.focal, self.size, r.similar).mean()))
+            if max(shares) >= r.share:
+                found.append((self._rank(shares), int(old)))
+        return self._pick([old for _, old in sorted(found)], limits)
+
+    @staticmethod
+    def _rank(shares):
+        """Smallest first. shares: of the old keyframe's ground that the new one sees from the predicted place, and from four places at the limit."""
+        return -max(shares),
+
+    def _pick(self, found, limits):
+        """Which of them to try. found: best first."""
+        return found[:self.rules.tries]
 
     def _search(self):
         r, new = self.rules, len(self.path)-1
@@ -110,7 +123,7 @@ class LoopLayer:
         for old in self.shortlist(limits):
             limit = limits[old]
             got = self.measure(old, new, self.path[old], self.path[new], limit)
-            note = dict(new=new, old=old, worst=float(worst[old]), off=None, passed=False)
+            note = dict(new=new, old=old, worst=float(worst[old]), limit=float(limit), off=None, passed=False)
             self.log.append(note)
             if got is None or got[1] < r.points or not got[2]:
                 continue
@@ -123,26 +136,34 @@ class LoopLayer:
             self._take((new, old, got[0]))
             return
 
-    def _correction(self, new, old, M):
-        """What a match asks for: step in position and turn of the new keyframe, on the path without loops."""
-        there = self.input[old] @ M
-        return there[:3, 3]-self.input[new][:3, 3], there[:3, :3] @ self.input[new][:3, :3].T
+    def _corrections(self, matches):
+        """What each match asks for: step in position and turn of its new keyframe, on the path without loops."""
+        there = [self.input[old] @ M for _, old, M in matches]
+        return [(T[:3, 3]-self.input[m[0]][:3, 3], T[:3, :3] @ self.input[m[0]][:3, :3].T) for T, m in zip(there, matches)]
+
+    def _agreeing(self, asks):
+        """Which corrections agree with the last one and with each other."""
+        r, group = self.rules, [len(asks)-1]
+        fits = lambda a, b: np.linalg.norm(a[0]-b[0]) <= r.apart and degrees(a[1] @ b[1].T) <= r.turned
+        for k in range(len(asks)-2, -1, -1):
+            if all(fits(asks[k], asks[g]) for g in group):
+                group.append(k)
+        return group
 
     def _take(self, one):
         """Accept a match only together with two other recent ones that ask for the same correction."""
         r = self.rules
         self.waiting = [w for w in self.waiting if one[0]-w[0] < r.recent]+[one]
-        asks = [self._correction(*w) for w in self.waiting]
-        fits = lambda a, b: np.linalg.norm(a[0]-b[0]) <= r.apart and degrees(a[1] @ b[1].T) <= r.turned
-        group = [len(asks)-1]
-        for k in range(len(asks)-2, -1, -1):
-            if all(fits(asks[k], asks[g]) for g in group):
-                group.append(k)
+        group = self._agreeing(self._corrections(self.waiting))
         if len(group) < r.agree:
             return
         known = {x[:2] for x in self.loops}
         self.loops = sorted(self.loops+[self.waiting[g] for g in group if self.waiting[g][:2] not in known], key=lambda x: x[0])
         self.path = self._solve()
+
+    def counted(self):
+        """The loops that shape the path."""
+        return self.loops
 
     def _solve(self):
         """The path that best fits all motions and loops. The first pose is held."""
@@ -158,7 +179,7 @@ class LoopLayer:
             graph.add(gtsam.BetweenFactorPose3(k-1, k, gtsam.Pose3(T), gtsam.noiseModel.Gaussian.Covariance(cov)))
         # No outlier loss: with a large correction it ignored all loops, though they were right (plan, amendment 2).
         noise = gtsam.noiseModel.Diagonal.Sigmas(np.r_[np.full(3, np.radians(.3)), np.full(3, .05)])
-        for new, old, M, *_ in self.loops:
+        for new, old, M, *_ in self.counted():
             graph.add(gtsam.BetweenFactorPose3(old, new, gtsam.Pose3(M), noise))
         start = gtsam.LevenbergMarquardtOptimizer(graph, start).optimize()
         return [start.atPose3(k).matrix() for k in range(n)]

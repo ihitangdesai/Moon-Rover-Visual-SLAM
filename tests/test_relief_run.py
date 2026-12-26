@@ -10,6 +10,7 @@ import numpy as np
 
 import tools.relief_run as run
 from tests.test_relief import CAMERA, drive
+from tools.live_view import true_path
 
 
 class Stop(Exception):
@@ -32,6 +33,35 @@ class ReliefRunTests(unittest.TestCase):
             frozen.write_text(json.dumps(dict(code='another', opens=['Moon_6'])))
             with self.assertRaises(SystemExit):
                 run.allowed(out, 'Moon_6')
+
+    def test_photos_are_read_whole_or_not_at_all(self):
+        with TemporaryDirectory() as folder, patch.object(run.time, 'sleep') as wait:
+            file, photo = Path(folder)/'photo.png', np.random.default_rng(0).integers(0, 255, (40, 60), np.uint8)
+            run.cv.imwrite(str(file), photo)
+            whole, short = file.read_bytes(), OSError(12, 'Cannot allocate memory')
+            with patch.object(Path, 'read_bytes', side_effect=[short, short, whole]):
+                np.testing.assert_array_equal(run.read(file), photo)
+            self.assertEqual(wait.call_count, 2)
+            with patch.object(Path, 'read_bytes', side_effect=short), self.assertRaises(OSError):
+                run.read(file, 3)
+            for part in (b'', whole[:len(whole)//2]):
+                file.write_bytes(part)
+                with self.assertRaises(ValueError):
+                    run.read(str(file))
+            wait.reset_mock()
+            with self.assertRaises(FileNotFoundError):
+                run.read(Path(folder)/'none.png')
+            wait.assert_not_called()
+
+    def test_the_live_page_does_not_know_a_drive_of_the_final_test(self):
+        """Under its own name the page would look up the true path and show the error during the run."""
+        photo, names = np.zeros((20, 30), np.uint8), []
+        route = lambda **more: SimpleNamespace(photo=lambda k: (photo, photo), road=True, count=9, camera=CAMERA, name='KITTI_07_rule', route='KITTI_07', **more)
+        with patch.object(run, 'LiveView', lambda vo, seen, name, *a, **kw: names.append(name)):
+            for r in (route(keys=[0, 1], last=True), route(keys=None, last=True), route(keys=[0, 1], last=False), route(keys=None)):
+                run.Shown(r, 0)
+        self.assertEqual(names, ['Final_test', 'Final_test', 'KITTI_07', 'KITTI_07_rule'])
+        self.assertIsNone(true_path('Final_test'))
 
     def test_freeze_needs_a_passed_report_of_the_same_code(self):
         with TemporaryDirectory() as out:

@@ -19,9 +19,11 @@ from visual_slam.window import solve_held
 NEXT, LATER = (1, 2, 3), (6, 10, 15, 22, 30)  # keyframes after which patches are looked for, and far patches again
 FAR = 12.  # px disparity below which a patch is far, about 16 m on the Moon rover
 ALIKE, ALIKE_LATER = .95, .9  # least likeness of two patches, 1 = the same
+DIFFER = 1.5  # with a noisy camera: a patch may differ this many times as much as its patches usually do between left and right
 MOST = 600  # near patches of a keyframe in the window
 LEAST = 100  # patches every pose needs. With fewer, for example in deep shadow, ASIFT's motion is better and stays
 SCALE = .3  # px, errors far above it count little
+CLOSE = 10  # px, side of the squares that get one far patch each, with dense=True. Otherwise 20
 EDGE = 12  # px between a patch's middle and the edge of the photo
 HALF, SUB = 5, 2  # patches of 11 x 11 pixels with 2 x 2 samples in each
 UP = 4  # cv.remap rounds positions to 1/32 px, so patches are looked up in enlarged photos
@@ -36,6 +38,15 @@ LIGHT = 255*(np.arange(256, dtype=np.float32)/255)**2.2
 def light(photo):
     """True light, slightly blurred. Photos store brightness on a curve, and blurring on that curve shifts edges."""
     return cv.GaussianBlur(LIGHT[photo], (0, 0), .5)
+
+
+def grey(photo):
+    return cv.cvtColor(photo, cv.COLOR_BGR2GRAY) if photo.ndim == 3 else photo
+
+
+def likeness(own):
+    """Least likeness of a patch in a later photo. own: that of the patches found in their own pair, taken at the same moment."""
+    return min(ALIKE, 1-DIFFER*(1-float(np.median(own)))) if len(own) else ALIKE
 
 
 def enlarge(image):
@@ -130,7 +141,7 @@ class Patches:
         start = np.c_[project(self.camera, at[:, :1], at[:, 1:], self.middle[ids], W, right)]
         X, Y = project(self.camera, *self._samples(at), self.near[ids], W.astype(np.float32), right)
         height, width = (s//UP for s in image.shape)
-        ahead = (at-self.camera[1]) @ W[2, :2]/self.camera[0]+W[2, 2]+self.middle[ids, 0]*(W[2, 3]-.5) > 0  # at least .5 m before the camera
+        ahead = (at-self.camera[1]) @ W[2, :2]/self.camera[0]+W[2, 2]+self.middle[ids, 0]*(W[2, 3]-self.camera[2]) > 0  # not nearer than the cameras are apart
         active = ahead & (np.minimum(X, Y).min(1) > 3) & (X.max(1) < width-4) & (Y.max(1) < height-4) & (self.contrast[ids] > 1)
         shift, alike, done = np.zeros((n, 2)), np.zeros(n), np.zeros(n, bool)
         for _ in range(steps):
@@ -171,7 +182,7 @@ class View:
 
 
 def prepare(left, right):
-    left, right = (cv.cvtColor(x, cv.COLOR_BGR2GRAY) if x.ndim == 3 else x for x in (left, right))
+    left, right = grey(left), grey(right)
     lights = [light(x) for x in (left, right)]
     return View(lights[0], [enlarge(x) for x in lights], *ground_shape((left, right), lights))
 
@@ -183,6 +194,11 @@ class Keyframe:
     far: np.ndarray
     seen: dict  # keyframes later: (left and right pixels n x 4, found)
     near: np.ndarray = field(default=None)  # the patches the window uses
+    least: float = ALIKE  # likeness that its patches need in the next photos
+
+    @property
+    def least_later(self):
+        return self.least-(ALIKE-ALIKE_LATER)
 
     def forget_near(self):
         which = self.far
@@ -191,14 +207,31 @@ class Keyframe:
         self.good, self.far, self.near = self.good[which], self.far[which], None
 
 
+def keyframe(camera, view, points, dense=False):
+    """A keyframe with its patches: around these left pixels (n x 2) and around the best corners. dense: see ReliefWindow."""
+    far = [corners(view.light, view.found & (view.disparity < FAR), cell=CLOSE)] if dense else []
+    at = np.unique(np.concatenate([points.round().astype(int), corners(view.light, view.found), *far]), axis=0)
+    height, width = view.light.shape
+    at = at[((at > EDGE) & (at < (width-EDGE-1, height-EDGE-1))).all(1)]
+    patches, side = Patches(camera, view.light, view.disparity, at), 2*HALF+1
+    measured = cv.blur(view.found.astype(np.float32), (side, side))[at[:, 1], at[:, 0]] >= .8
+    right, found, alike = patches.find(view.large[1], np.eye(4), True, measured)
+    with np.errstate(invalid='ignore'):
+        found &= np.abs(right[:, 1]-at[:, 1]) < 1
+        least = likeness(alike[found])
+        good = found & (alike > least)
+        return Keyframe(patches, good, good & (at[:, 0]-right[:, 0] < FAR), {0: (np.c_[at, right], good)}, least=least)
+
+
 class ReliefWindow:
     """Give every keyframe to add(). The last `window` poses of the path are refined together, older ones stay."""
 
-    def __init__(self, camera, seed=42, window=5):
-        """camera: focal length, image centre (x, y), distance between the two cameras in metres."""
+    def __init__(self, camera, seed=42, window=5, dense=False):
+        """camera: focal length, image centre (x, y), distance between the two cameras in metres. dense: far ground gets a patch in every
+        square of CLOSE px. The far patches tell the direction, because they stay in view longest."""
         if window <= max(NEXT):
             raise ValueError(f'The window must hold more than {max(NEXT)} keyframes')
-        self.camera, self.seed, self.window = camera, seed, window
+        self.camera, self.seed, self.window, self.dense = camera, seed, window, dense
         self.poses, self.keyframes, self.notes = [], {}, []
         self.view, self.asift = None, np.zeros((0, 2))  # of the newest keyframe: its photos, and the left pixels ASIFT used
 
@@ -227,7 +260,7 @@ class ReliefWindow:
         for j, k in self.keyframes.items():
             for name in STORED:
                 data[f'{j}_{name}'] = getattr(k.patches, name)
-            data[f'{j}_good'], data[f'{j}_far'] = k.good, k.far
+            data[f'{j}_good'], data[f'{j}_far'], data[f'{j}_least'] = k.good, k.far, k.least
             if k.near is not None:
                 data[f'{j}_used'] = k.near
             for gap, (pixels, found) in k.seen.items():
@@ -244,25 +277,16 @@ class ReliefWindow:
             for name in STORED:
                 setattr(patches, name, data[f'{j}_{name}'])
             seen = {gap: (data[f'{j}_pixels_{gap}'], data[f'{j}_found_{gap}']) for gap in (0,)+NEXT+LATER if f'{j}_found_{gap}' in data}
-            self.keyframes[j] = Keyframe(patches, data[f'{j}_good'], data[f'{j}_far'], seen, data.get(f'{j}_used'))
+            self.keyframes[j] = Keyframe(patches, data[f'{j}_good'], data[f'{j}_far'], seen, data.get(f'{j}_used'), float(data.get(f'{j}_least', ALIKE)))
 
     def _keyframe(self, ahead):
         """The last keyframe with its patches. Its ASIFT points are complete now: from the motions to it and from it."""
-        view = self.view
-        at = np.unique(np.r_[self.asift.round().astype(int), ahead.round().astype(int), corners(view.light, view.found)], axis=0)
-        height, width = view.light.shape
-        at = at[((at > EDGE) & (at < (width-EDGE-1, height-EDGE-1))).all(1)]
-        patches, side = Patches(self.camera, view.light, view.disparity, at), 2*HALF+1
-        measured = cv.blur(view.found.astype(np.float32), (side, side))[at[:, 1], at[:, 0]] >= .8
-        right, found, alike = patches.find(view.large[1], np.eye(4), True, measured)
-        with np.errstate(invalid='ignore'):
-            good = found & (alike > ALIKE) & (np.abs(right[:, 1]-at[:, 1]) < 1)
-            return Keyframe(patches, good, good & (at[:, 0]-right[:, 0] < FAR), {0: (np.c_[at, right], good)})
+        return keyframe(self.camera, self.view, np.concatenate([self.asift, ahead]), self.dense)
 
     def _motion(self, j, large, motion):
         """The last keyframe's patches, found from ASIFT's motion, refine it."""
         last = self.keyframes[j-1]
-        last.seen[1] = pixels, found = last.patches.find_pair(large, np.linalg.inv(motion), last.good, ALIKE)
+        last.seen[1] = pixels, found = last.patches.find_pair(large, np.linalg.inv(motion), last.good, last.least)
         T, ok = refine(last.seen[0][0][found], pixels[found], motion, *self.camera, scale=SCALE) if found.sum() >= LEAST else (motion, False)
         order = np.random.default_rng([self.seed, j-1]).permutation(np.flatnonzero(found))
         last.near = np.isin(np.arange(len(found)), order[:MOST])
@@ -275,7 +299,7 @@ class ReliefWindow:
             if old:
                 which = old.near | old.far if gap in NEXT else old.far
                 W = np.linalg.inv(self.poses[j]) @ self.poses[j-gap]
-                old.seen[gap] = old.patches.find_pair(large, W, which, ALIKE if gap in NEXT else ALIKE_LATER)
+                old.seen[gap] = old.patches.find_pair(large, W, which, old.least if gap in NEXT else old.least_later)
 
     def _refine(self, j):
         """The last poses and all patches they see, solved together.

@@ -11,31 +11,39 @@ project as a research intern at ISRO, India's space agency, and am developing it
 
 ## Result so far
 
-Two routes of simulated Moon (LuSNAR) were kept closed until the new method was finished, then scored once:
+Two real drives were kept closed until the newest part was finished, then scored once. That part, *global bundle adjustment*,
+refines the whole path, all landmarks and the camera's own calibration together at the end of a drive:
 
-| Average position error (RMS) | Before | **Now** |
+| Average position error (RMS), from the start | Without it | **With it** |
 |---|---|---|
-| **Moon_6, final test** | 17.6 cm | **2.7 cm** |
-| **Moon_7, final test** | 15.5 cm | **1.7 cm** |
-| Moon_2, 343 m | 43.5 cm | 4.6 cm |
-| Moon_3, 256 m | 44.9 cm | 6.9 cm |
-| Moon_4, 291 m | 39.6 cm | 10.2 cm |
-| Moon_5, 415 m | 47.5 cm | 4.7 cm |
-| Moon_1, 261 m | 23.1 cm | 23.5 cm, see below |
+| **KITTI 07, final test:** a car on a real road, 694 m | 2.41 m | **0.81 m** |
+| **LunaPolaris 02, final test:** a small rover in a Moon laboratory, 28 m | 11.5 cm | **5.6 cm** |
 
-**What changed:** small rocks and bumps used to be treated as flat ground, which tilted the path a little with every photo. The
-new method uses their real shape and holds on to landmarks far away.
+On simulated Moon (LuSNAR), without recognising known places:
 
-- **Conditions:** averages over five random seeds, at every fifth photo, without loop closure. No photo was lost. The new method is
-  `relief` below, off by default.
-- **Moon_1 did not improve:** in one stretch the supplied true path disagrees with the photos, so it cannot show the gain.
-- **On real roads (KITTI),** where these methods are much less accurate: 21.1 to 7.7 m on sequence 05, 7.6 to 5.0 m on 06.
-- **From recorded matches:** the table is computed offline. The full pipeline then drove all of Moon_5 with one seed and gave the same path.
-- **Still weak:** loop closure and the new method do not work well together yet. On Moon_5 the average error grows from 4.8 to
-  15.8 cm with both on (one seed). All Moon images are simulated.
+| Drive | Local map only | + real shape of the ground | **+ global bundle adjustment** |
+|---|---|---|---|
+| Moon_2, 343 m | 43.5 cm | 4.6 cm | **3.7 cm** |
+| Moon_3, 256 m | 44.9 cm | 6.9 cm | **3.5 cm** |
+| Moon_4, 291 m | 39.6 cm | 10.2 cm | **4.9 cm** |
+| Moon_5, 415 m | 47.5 cm | 4.7 cm | **2.7 cm** |
+| Moon_6, 234 m, final test of the second version | 17.6 cm | **2.7 cm** | not run |
+| Moon_7, 290 m, final test of the second version | 15.5 cm | **1.7 cm** | not run |
+| Moon_1, 261 m | 23.1 cm | 23.5 cm | 20.7 cm, see below |
+
+- **Conditions:** averages over five random seeds, on the Moon at every fifth photo. No photo was lost. Everything here is off by default, `all` below turns it on.
+  "Without it" already includes loop closure on KITTI 07. In the laboratory the paths are laid on each other over the first 5 m,
+  because its true directions are only known to about a degree.
+- **As most papers measure,** after the best fit: KITTI 07 1.60 to 0.69 m, the laboratory 9.1 to 4.6 cm. On the KITTI roads used
+  for development it is now 0.84 m (sequence 00, 3.7 km), 0.28 m (05, 2.2 km) and 0.17 m (06, 1.2 km).
+- **Not the best on KITTI 07:** the ORB-SLAM2 paper reports 0.5 m there. Most of our error comes from one second, in which a truck
+  crosses in front of the car and the program takes part of its motion for its own.
+- **Still weak:** such single wrong steps go unnoticed. In the laboratory two of five runs took one on gravel that looks alike
+  everywhere. Noticing them is the next step.
+- **Moon_1 cannot show the gain:** in one stretch the supplied true path disagrees with the photos.
 
 The true path is used only for scoring, never by the estimator, and the estimate is not stretched or fitted to it.
-The chart shows Moon_7: one run from above, and the error of all five runs.
+The chart shows Moon_7 without global bundle adjustment: one run from above, and the error of all five runs.
 
 ## How it works
 
@@ -46,7 +54,8 @@ flowchart LR
     C --> D[Match them to<br/>a recent key photo]
     D --> E[Work out the motion<br/>from all four photos]
     E --> G[Fine-tune the last five<br/>key photos together]
-    G --> F[Path and 3D map]
+    G --> H[At the end: refine the whole<br/>path, landmarks and camera]
+    H --> F[Path and 3D map]
 ```
 
 Lunar ground is hard for cameras: grey, repetitive, and lit by harsh low sun. Each photo is therefore searched from 21
@@ -61,7 +70,8 @@ speed last. [Full architecture](docs/ARCHITECTURE.md)
 | 3D map for display | ✅ Working |
 | Local map: refining five key photos together | ✅ Working, optional |
 | Less drift: real shape of the ground, far landmarks | ✅ Working, optional |
-| Refining the whole path at once (global bundle adjustment) | ⬜ Next |
+| Refining the whole path at once (global bundle adjustment) | ✅ Working, optional |
+| Noticing wrong steps, and getting past bad photos | ⬜ Next |
 | Loop closure: recognising a place and correcting the path | ✅ Working, optional |
 | Finding itself again after getting lost | ⬜ Planned |
 | Real time | ⬜ Planned last. Now about 1.5 s per photo on a laptop |
@@ -87,7 +97,8 @@ python3.11 -m venv .venv
 tools/check.sh                                     # all tests, in parallel
 .venv/bin/python -m tools.live_run Moon_1 0 200    # run the pipeline and watch it live
 .venv/bin/python -m tools.live_run Moon_1 0 200 map    # the same with the local map
-.venv/bin/python -m tools.live_run Moon_1 0 200 relief # the new method, most accurate
+.venv/bin/python -m tools.live_run Moon_1 0 200 relief # with the real shape of the ground
+.venv/bin/python -m tools.live_run Moon_1 0 200 all    # with global bundle adjustment at the end, most accurate
 .venv/bin/python -m tools.serve_site               # project site at localhost:8420
 ```
 

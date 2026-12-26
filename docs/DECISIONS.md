@@ -4,6 +4,7 @@ Newest first. A changed decision gets a new entry, and the old one stays.
 
 | Date | Decision | Why |
 |---|---|---|
+| 2026-12-26 | Global bundle adjustment stays off by default until step 4d is done | It passed its final test, but one wrong step can still go unnoticed (plan: GLOBAL_BA_PLAN.md) |
 | 2026-12-23 | Global bundle adjustment becomes step 4c, after the drift work and before relocalization | Approved by Hitang. It needs good measurements and the missed loops first |
 | 2026-12-23 | The stereo camera is the only sensor. No IMU or any other sensor, not even as an option | Decided by Hitang |
 | 2026-12-22 | Finished work reaches `dev` through pull requests, no longer by a direct push | Requested by Hitang. Tests and review happen before the merge, and each step gets one page that explains it |

@@ -11,7 +11,7 @@ import cv2 as cv
 import numpy as np
 
 from tools.live_view import LiveView
-from tools.stream_replay import quiet
+from tools.stream_replay import SPARE, quiet
 from tools.viewdata import stereo_arrays, watch
 from visual_slam.streaming import StreamingStereoVO
 
@@ -30,7 +30,7 @@ def main(out, first, last):
     names = sorted(p.name for p in (ROOT/'image0/color').glob('*.png'))
     if names != sorted(p.name for p in (ROOT/'image1/color').glob('*.png')) or len(names) != 1094:
         raise ValueError('Unexpected image inventory')
-    vo = quiet(StreamingStereoVO, LEFT, RIGHT, workers=6, output_dir='/tmp/claude-1000/lunar_vo',
+    vo = quiet(StreamingStereoVO, LEFT, RIGHT, workers=6, output_dir=SPARE,
                triangulation_backend='manual')
     seen = watch(vo.core)
     # Display only. LIVE=0 turns it off; the estimates are the same either way.

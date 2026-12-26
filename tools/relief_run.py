@@ -61,12 +61,34 @@ def allowed(out, name):
         raise SystemExit('The code changed after the freeze')
 
 
+def read(file, tries=30):
+    """A grey photo. While the computer is short of memory, Linux cannot read from a Windows disk, so it is tried again for half a minute. np.fromfile
+    would not tell, and cv.imread asks for small pieces, which is 6 times slower there."""
+    for left in reversed(range(tries)):
+        try:
+            data = Path(file).read_bytes()
+            break
+        except OSError as problem:
+            if not left or isinstance(problem, FileNotFoundError):
+                raise
+            time.sleep(1)
+    photo = cv.imdecode(np.frombuffer(data, np.uint8), cv.IMREAD_GRAYSCALE) if data else None
+    if photo is None:
+        raise ValueError(f'{file} is not a whole photo')
+    return photo
+
+
 class Route:
     """Key photos of one drive and what is stored about them."""
 
     def __init__(self, out, name):
         allowed(out, name)
-        self.out, self.name, self.road = Path(out), name, name in ROAD
+        self.out = Path(out)
+        self.open(name)
+
+    def open(self, name):
+        """Photos, times and cameras."""
+        self.name, self.road = name, name.startswith('KITTI')
         if self.road:
             d = KittiDataset(KITTI, name[-2:])
             self.files = [d.frame(i) for i in range(len(d.times))]
@@ -83,7 +105,7 @@ class Route:
         self.count = len(self.files)
 
     def photo(self, k):
-        return [cv.imread(str(f), cv.IMREAD_GRAYSCALE) for f in self.files[k]]
+        return [read(f) for f in self.files[k]]
 
     def features(self, k):
         """File with ASIFT's features of a key photo, saved for the loop closure study, stage 1 or the final test."""
@@ -114,7 +136,11 @@ class Route:
 
 def motions(out, name, first, last):
     """ASIFT's motion from every key photo to the last one, as in the pipeline, and the pixels it used."""
-    r = Route(out, name)
+    find_motions(Route(out, name), first, last)
+
+
+def find_motions(r, first, last, choose=False):
+    """choose: the rule of key_photos.py picked the key photos."""
     made, todo = code(), []
     for k in range(max(int(first), 1), min(int(last), r.count-1)+1):
         if r.motion(k).exists():
@@ -122,9 +148,10 @@ def motions(out, name, first, last):
                 same_code(r.motion(k), z, made)
         else:
             todo.append(k)
-    r.motion(0).parent.mkdir(parents=True, exist_ok=True)
+    for k in todo:
+        r.motion(k).parent.mkdir(parents=True, exist_ok=True)
     cv.setNumThreads(1)
-    vo = estimator(2, r.cameras, every=1)
+    vo = estimator(2, r.cameras, every=1, **(dict(relief=True, choose=True) if choose else {}))
     core, blank = vo.core, [np.broadcast_to(np.uint8(0), r.photo(0)[0].shape)]*2
 
     @lru_cache(2)
@@ -150,7 +177,7 @@ def motions(out, name, first, last):
         np.savez(new, code=made, **data)
         new.replace(r.motion(k))
     vo.close()
-    print('done', name, first, last)
+    print('done', r.name, first, last)
 
 
 class Shown:
@@ -159,7 +186,9 @@ class Shown:
     def __init__(self, r, first):
         size, pitch = r.photo(0)[0].shape[::-1], 0 if r.road else 20
         self.r, self.vo, self.seen = r, SimpleNamespace(previous=None), {}
-        self.view = LiveView(self.vo, self.seen, r.name, first, r.count-1, size, r.camera[0], r.camera[2], pitch, note='relief patches')
+        self.keys = getattr(r, 'keys', None)
+        self.view = LiveView(self.vo, self.seen, 'Final_test' if getattr(r, 'last', False) else getattr(r, 'route', r.name) if self.keys else r.name, first, r.count-1, size, r.camera[0], r.camera[2], pitch,
+                             note='relief patches')
 
     def frame(self, k, pair, relief, given, seconds):
         q, before = np.zeros((0, 4)), None
@@ -177,7 +206,7 @@ class Shown:
             flow = np.c_[before[:, :2], q[:, :2]].astype(np.float32)
             self.seen.update(temporal=flow, motion=flow, inlier=np.ones(len(q), bool))
         self.view.frame(SimpleNamespace(
-            frame_id=k*(1 if self.r.road else STEP), timestamp_ns=self.r.times[k], state='TRACKING' if k else 'INITIAL', reason=None,
+            frame_id=self.keys[k] if self.keys else k*(1 if self.r.road else STEP), timestamp_ns=self.r.times[k], state='TRACKING' if k else 'INITIAL', reason=None,
             method='relief patches', increment=np.linalg.inv(given[-2]) @ given[-1] if k else None, inliers=len(q), residual_px=None,
             latency_s=seconds, stages={}), pair)
 

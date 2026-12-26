@@ -1,4 +1,5 @@
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -38,6 +39,27 @@ class LiveViewTests(unittest.TestCase):
                                        stages={}), images)
         view.close()
         return view
+
+    def test_the_page_asks_for_a_time_before_it_shows_it(self):
+        """A photo that is only followed has no time for ASIFT, and the page would stop there."""
+        page = (Path(live_view.__file__).parents[1]/'live/live.js').read_text()
+        shown = [(name, line) for line in page.splitlines() for name in re.findall(r'\bs\.(\w+)\.toFixed', line)]
+        self.assertIn('features', [name for name, _ in shown])
+        for name, line in shown:
+            self.assertIn(f's.{name} == null ? []', line)
+
+    def test_photos_for_the_last_look_are_whole_or_an_error(self):
+        import cv2 as cv
+        from tools.live_run import Files
+        photo = np.random.default_rng(1).integers(0, 255, (20, 30, 3), np.uint8)
+        files = [self.root/f'{side}.png' for side in ('left', 'right')]
+        for f in files:
+            cv.imwrite(str(f), photo)
+        for x, f in zip(Files([files], 5)(5), files):
+            np.testing.assert_array_equal(x, cv.imread(str(f), cv.IMREAD_GRAYSCALE))
+        files[1].write_bytes(files[1].read_bytes()[:40])
+        with self.assertRaises(ValueError):
+            Files([files], 5)(5)
 
     def test_a_continued_run_starts_without_an_error(self):
         import cv2 as cv
@@ -96,6 +118,24 @@ class LiveViewTests(unittest.TestCase):
         _, _, status = self.read((None, np.array([at(z) for z in range(5)])))
         self.assertEqual((status['fixes'], status['loops']), (1, [(4, 0)]))
         np.testing.assert_allclose([r['err'] for r in status['rows']], [0, .1, 0, .1, 0], atol=1e-9)
+
+    def test_the_best_path_replaces_the_driven_one_at_the_end(self):
+        """The photos between keyframes were only followed, so there is nothing of ASIFT to show."""
+        at = lambda z: np.block([[np.eye(3), np.array([[0], [0], [z]])], [np.zeros((1, 3)), 1]])
+        start = np.array([[0, 0, 1., 3], [1, 0, 0, 1], [0, 1, 0, 2], [0, 0, 0, 1]])
+        whole = SimpleNamespace(closed=[], ids=[], path=[])
+        view = LiveView(SimpleNamespace(previous=dict(features=None), loops=None, whole=whole), {}, 'Test_1', 0, 4, (200, 100), 100., .3, root=self.root, show=False)
+        images = [np.full((100, 200), 90, np.uint8)]*2
+        for i in range(5):
+            view.frame(SimpleNamespace(frame_id=i, timestamp_ns=i, state='TRACKING' if i else 'INITIAL', reason=None, method='Ground patches',
+                                       increment=at(1.1) if i else None, inliers=9, residual_px=None, latency_s=.1, stages={}), images)
+        whole.closed = [(4, 0)]
+        view.finish({i: start @ at(i) for i in range(5)})
+        view.close()
+        self.assertTrue(view.ok)
+        _, _, status = self.read((None, np.array([at(z) for z in range(5)])))
+        self.assertEqual((status['fixes'], status['loops'], status['state']), (1, [(4, 0)], 'finished'))
+        np.testing.assert_allclose([r['err'] for r in status['rows']], 0, atol=1e-9)
 
     def test_no_error_is_claimed_after_a_loss(self):
         self.record([step(1), None, step(1)])

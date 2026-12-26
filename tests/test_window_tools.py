@@ -1,8 +1,13 @@
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
+import cv2 as cv
 import numpy as np
 
 from tests.test_window import CAM, drive as scene, pairs
+from tools import window_run
 from tools.window_record import todo
 from tools.window_score import drive
 from visual_slam.stereo_motion import refine
@@ -55,6 +60,20 @@ class WindowToolTests(unittest.TestCase):
             self.assertEqual(drive(some, 6, arm)[2]['lost'], 0)
             some[2, 3] = None
             self.assertEqual(drive(some, 6, arm)[2]['lost'], 3)
+
+    def test_a_drive_with_a_single_keyframe_is_saved_too(self):
+        """Then nothing is solved at the end."""
+        ground = np.random.default_rng(3).uniform(0, 255, (300, 700)).astype(np.float32)
+        ground = cv.normalize(cv.GaussianBlur(ground, (0, 0), 1.2), None, 0, 255, cv.NORM_MINMAX).astype(np.uint8)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(window_run, 'LUSNAR', Path(tmp)), mock.patch('builtins.print'):
+            for n in range(2):  # every fifth photo is a keyframe
+                for side, off in (('image0', 0), ('image1', 38)):
+                    folder = Path(tmp)/'Moon_2'/side/'color'
+                    folder.mkdir(parents=True, exist_ok=True)
+                    cv.imwrite(str(folder/f'{1000+n}.png'), ground[:, 20*n+off:20*n+off+500])
+            window_run.main(Path(tmp)/'out', 'Moon_2', 1, '', 2, 42, '', 'relief', 'whole')
+            with np.load(Path(tmp)/'out/whole.npz') as z:
+                self.assertEqual((z['ids'].tolist()[0], len(z['closed']), len(z['bent'])), (0, 0, 0))
 
     def test_parts_record_every_match_once(self):
         whole = [e for v in todo(0, 60, (10, 15), lambda g, i: False).values() for e in v]
