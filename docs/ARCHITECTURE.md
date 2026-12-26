@@ -40,7 +40,7 @@ position (at most D, 1.5 m, and 4.12 m minus D on the Moon) and two other matche
 After a loss no more loops are searched. The 4.12 m is the repeat of LuSNAR's simulated ground, which the real Moon does not have.
 
 ## The whole drive at once
-Being tested in stages, off by default: `KeyframeStereoVO(window=5, relief=True, whole=...)`, or `live_run ... whole`. With `choose=True` and `finish(photos)`, or `live_run ... all`, the keyframes come where the ground asks for one, and all photos count at the end. No result is claimed yet.
+Global bundle adjustment, off by default: `KeyframeStereoVO(window=5, relief=True, whole=...)`, or `live_run ... whole`. With `choose=True` and `finish(photos)`, or `live_run ... all`, the keyframes come where the ground asks for one, and all photos count at the end. That is the version that passed its final test: on two unseen drives the error after the best fit is 57% lower on a road, and 50% in a Moon laboratory.
 1. `drive_record.py` keeps what the ground patches saw. It looks twice at every step where few patches were found again or the motion jumped, and mends a false one.
 2. `loop_rule.py` finds loops with one rule for every place. The rover tests its own matcher against photos a few metres back, and so learns whether the ground repeats and how often. A loop between photos far apart is inexact, so it counts only where no much nearer pair is known. How much it counts, its own matched points decide, and the same tests tell how exact such a point is.
 3. `whole_drive.py` solves all poses and all patches together at the end, `finish()`. At first every loop counts only a little, so that one to a wrong place stands out and is dropped. Then each gets its full say, and dropped ones that fit this path come back. It can also correct the camera's calibration, if the photos ask for it. `drive_closer.py` ties this to the pipeline.
@@ -58,14 +58,15 @@ The lengths in the settings fit a car and a rover. For a small robot that sees t
 | Bundle adjustment | `local_ba.py`, GTSAM | Works, off by default: position got worse |
 | Patches of ground, far landmarks | `relief.py` | Works, off by default. The most accurate version |
 | Loop closure | `loop_closer.py`, `loop_layer.py`, `drift.py` | Works, off by default |
-| The whole drive at once | `drive_closer.py`, `drive_record.py`, `loop_rule.py`, `whole_drive.py`, `second_look.py`, `key_photos.py` | Being tested, off by default |
+| The whole drive at once | `drive_closer.py`, `drive_record.py`, `loop_rule.py`, `whole_drive.py`, `second_look.py`, `key_photos.py` | Works, off by default |
 | Older loop closure, place recognition | `loop_closure.py`, `place_recognition.py`, `slam_enhanced.py` | **Not functional:** a loop never becomes a constraint, so the path never changes |
 
 ## Known limits
 - Errors add up. Only a recognised old place corrects the path over long distances, and only with `loops` on.
 - The keyframe version has a small steady tilt. Correcting SIFT's position error (`enable_precise_upscale`) removed part of it, `relief=True` removes most of the rest. The baseline keeps the default.
 - `relief=True` is tested on rendered Moon photos with perfect calibration and no sensor noise, and on two real road drives. On the road the gain is smaller.
-- `relief=True` with `loops`: the end of a drive and the shape of the path get better, but the path is turned by about .1 degrees on the way (Moon_5). The pose graph still assumes the larger drift of the older path. Global bundle adjustment is the next step.
+- `relief=True` with `loops`: the end of a drive and the shape of the path get better, but the path is turned by about .1 degrees on the way (Moon_5). The pose graph still assumes the larger drift of the older path. `whole` replaces it and does not have this problem.
+- One wrong step can go unnoticed, also with `whole`: when something large moves through the photo (a truck on KITTI 07), or where the ground looks alike everywhere. Only a loop behind it corrects the path, and never the step itself. This is step 4d of the roadmap.
 - On KITTI every photo has to be a keyframe (`every=1`), because the 2 m limit of the 3D check would reject matches across several frames.
 - Inlier count and pixel error are not a calibrated confidence.
 - About 1.5 to 2 s per frame on Moon images on the development laptop.

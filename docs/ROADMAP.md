@@ -12,7 +12,7 @@ The Moon rover comes first. The same system, with one set of settings and nothin
 | 3. Local map and refinement | **Done** (report) | Position improves, not only pixel error |
 | 4. Loop closure | **Done,** off by default. Moon_5 passed only on a second attempt (report) | A real revisit is recognised and the path corrected, with no false loop accepted |
 | 4b. Less drift | **Final test passed:** average error on unseen Moon_6 and Moon_7 87% lower, .165 to .022 m. Built in, off by default (report). Open, moved to step 4c: the missed loop on KITTI 00, and loop closure turns the new, better path slightly | Average error on the Moon at least 20% lower, confirmed on unseen routes, and the missed loop on KITTI 00 found |
-| 4c. Global bundle adjustment | In progress since 2026-12-24, in stages with fixed marks. Stages 1 to 6 of 7 passed, three of them on the second attempt. **Final test passed on the first try:** 57% less error on an unseen road and 50% less on an unseen drive in a Moon laboratory, both against the program without global bundle adjustment | The whole path and all 3D points are refined together after a loop. Kept only if the error drops, by marks set in its own plan |
+| 4c. Global bundle adjustment | **Final test passed:** on two unseen drives the error after the best fit is 57% lower on a road, 1.60 to .69 m, and 50% lower in a Moon laboratory, 9.1 to 4.6 cm. Six stages, three of them on the second attempt. Built in, off by default. Open, moved to step 4d: single wrong steps that go unnoticed | The whole path and all 3D points are refined together after a loop. Kept only if the error drops, by marks set in its own plan |
 | 4d. Reliable on real photos | To do, after 4c. Plan approved on 2026-12-25 (plan, reasons) | Missing, black or blurred photos cause no false step that goes unnoticed: a gap is bridged correctly or reported as lost. Shown with real photos of a rover and a drone. Drives with good photos do not get worse |
 | 5. Relocalization | To do | After a forced loss the drive goes on as a new piece, and the pieces are joined when a known place is seen again. A full turn on the spot is closed too |
 | 6. Integration | To do | One command runs the complete system. It gives the corrected path while driving, not only at the end, and a 3D map of the ground |
@@ -20,7 +20,7 @@ The Moon rover comes first. The same system, with one set of settings and nothin
 | 8. Real time | Later | Target set for the chosen rover computer, CPU only for the Moon |
 | 9. Real rover | Later | Drives on Earth |
 
-**After step 4b:** without loop closure Moon_2 to 4 end .08 to .19 m off, before .6 to 1.1 m. Moon_1 to 7 and KITTI 00 are used. Moon_8, Moon_9 and KITTI 10 are unopened.
+**After step 4b:** without loop closure Moon_2 to 4 end .08 to .19 m off, before .6 to 1.1 m. Moon_1 to 7, KITTI 00 and 04 to 07, and drives 01 and 02 of the Moon laboratory are used. Moon_8, Moon_9 and KITTI 10 are unopened.
 
 ## What the next steps contain
 **Why step 4d comes before relocalization:** on simulated Moon drives the path is 1 to 2 cm off after the best fit. More accuracy there is not what is missing. Missing are reliability, and proof on

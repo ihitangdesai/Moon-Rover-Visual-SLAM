@@ -7,6 +7,8 @@ The numbers of all steps side by side, in plain words: ALL_NUMBERS.md, kept loca
 ## Lunar, current pipeline
 | Study | Outcome |
 |---|---|
+| Global bundle adjustment, final test | **Passed, 6 of 6 marks, built in, off by default.** Five seeds on two unseen drives. After the best fit: KITTI 07 1.60 to .69 m, Moon laboratory 9.1 to 4.6 cm. No false loop on the road. One wrong step at a crossing truck makes most of the error left. ORB-SLAM2's paper has .5 m on KITTI 07 |
+| Global bundle adjustment, stages 1 to 5 | Mending false steps passed. The loop rule (12 of 15 marks), the whole solve (30 of 34) and the camera check (13 of 17) failed first and passed on the second attempt. The rule for key photos passed (10 of 10). KITTI 00, 05 and 06 after the best fit: 1.05 to .43 m on average |
 | Less drift, stage 1b | **Passed, built in, off by default.** Patches with the shape of the ground, true light, far landmarks held for 30 keyframes. Five seeds. Unseen Moon_6 and Moon_7: ATE .165 to .022 m, 50% lower was needed. Moon_2 to 5 74 to 90% lower, KITTI 05 63%, KITTI 06 35% |
 | Less drift, stage 1 | **Failed.** Size check, patch matching and expected errors, with the image centre corrected to 511.5. Best: size check, 3.9% lower mean error against 20% needed. It beats random dropping by 19%. More precise matching made the paths worse, cause open |
 | Less drift, search for the cause | **Found:** rocks and bumps inside patches treated as flat. Patches with the relief from our own stereo, in true light, plus far landmarks held for 30 key photos: Moon_2 to 5 .439 to .051 m. One seed, unseen test open. Failed ideas: perspective in the patch, right-photo offset, hidden strips, matched sharpness |
