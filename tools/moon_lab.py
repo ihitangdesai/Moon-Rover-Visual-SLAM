@@ -5,11 +5,17 @@ recording is a ROS 2 bag, which is an SQLite file. Only the photos and the camer
 lidar and depth stay unused, because the project has a stereo camera only. truth() is for scoring and nothing else.
 
   python -m tools.moon_lab index sequence_01.db3 OUT      list of all photo pairs, and the calibration, as OUT/index.npz
+
+The recording gives a photo in 225 small pieces. From a Windows disk that takes up to a second per pair, so Recording.keep() puts
+a grey copy beside the list, which is read in one go. The photos are the same to the last bit.
 """
+import os
 import sqlite3
 import struct
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 
 import cv2 as cv
@@ -25,6 +31,9 @@ MOUNT = (((0, 0, .1978), (0, 0, 0, 1)), ((.067, 0, 0), (0, 0, 0, 1)), ((.0446, 0
 # From the marker of the motion capture to the rover's place on the ground. In its recorded poses the marker's x axis points left, y up and z
 # along the camera's view, seen from the way it drives (28 degrees down, as the mount). The fixed transform has x along the view and z up.
 MARKER = ((0, 0, 0), (.5, .5, .5, -.5)), ((.122, 0, -.509), (0, -.232, 0, .973))
+MEASURED = (.0598, -.0522, .0456), (-.00208, .02436, .99969, -.0054)  # MARKER and MOUNT together, as the practice drive says: turned by 3.9 degrees and 4 cm off
+GROUP = 400  # photo pairs in one file of the grey copy
+READERS = 8  # at once. One alone needs four times as long
 GREY = dict(bgra8=(4, cv.COLOR_BGRA2GRAY), rgba8=(4, cv.COLOR_RGBA2GRAY), bgr8=(3, cv.COLOR_BGR2GRAY), rgb8=(3, cv.COLOR_RGB2GRAY), mono8=(1, None))
 
 
@@ -77,13 +86,36 @@ class Message:
         return time
 
 
-def messages(bag, names):
-    """Numbers of the messages under each name. Goes through the file once: 22 s for 34 GB."""
-    known = dict(bag.execute('SELECT id, name FROM topics'))
-    out = {k: [] for k, name in known.items() if name in names}
-    for i, k in bag.execute('SELECT id, topic_id FROM messages'):
-        if k in out:
-            out[k].append(i)
+def connect(bag):
+    return sqlite3.connect(f'file:{Path(bag).resolve()}?mode=ro', uri=True, check_same_thread=False)  # photos are read ahead by another thread
+
+
+def taken(bag, i):
+    """Time of a message in ns. Only its head is read. A photo has almost a megabyte."""
+    with bag.blobopen('messages', 'data', i, readonly=True) as data:
+        return Message(data.read(12)).time()
+
+
+def pose(bag, i):
+    """Time in ns, and x, y, z in m and the turn as x, y, z, w."""
+    m = Message(bag.execute('SELECT data FROM messages WHERE id = ?', (i,)).fetchone()[0])
+    return m.header(), m.numbers('d', 7)
+
+
+def messages(bag, names, what):
+    """{name: what(connection, number) of each message under it}. Walks through the file once, 40 s for 34 GB, and looks at each message on the way.
+    Coming back for single ones later takes half an hour, because they lie far apart."""
+    with closing(connect(bag)) as own:
+        known, last = dict(own.execute('SELECT id, name FROM topics')), own.execute('SELECT max(id) FROM messages').fetchone()[0] or 0
+    out, size = {k: [] for k, name in known.items() if name in names}, last//(8*READERS)+1
+
+    def walk(first):
+        with closing(connect(bag)) as own:
+            return [(k, what(own, i)) for i, k in own.execute('SELECT id, topic_id FROM messages WHERE id >= ? AND id < ?', (first, first+size)) if k in out]
+    with ThreadPoolExecutor(READERS) as pool:
+        for part in pool.map(walk, range(0, last+1, size)):
+            for k, x in part:
+                out[k].append(x)
     found = {known[k]: rows for k, rows in out.items()}
     if set(found) != set(names) or not all(found.values()):
         raise ValueError('The recording lacks '+', '.join(name for name in names if not found.get(name)))
@@ -121,18 +153,19 @@ class Recording:
     """Photo pairs of a bag in order of time. camera: (f in px, (cx, cy) in px, distance between the cameras in m)."""
 
     def __init__(self, bag, index=None):
-        self.bag = sqlite3.connect(f'file:{Path(bag).resolve()}?mode=ro', uri=True, check_same_thread=False)  # photos are read ahead by another thread
+        self.bag = connect(bag)
         self.one = threading.Lock()  # at a time
+        self.folder, self.copies = index and Path(index).parent/'grey', {}
         if index and Path(index).exists():
             with np.load(index) as z:
                 self.pairs, self.times = z['pairs'], z['times']
                 self.camera = float(z['f']), tuple(z['centre'].tolist()), float(z['apart'])
             return
-        rows = messages(self.bag, PHOTOS+CAMERAS)
-        found = [{self._time(i): i for i in rows[name]} for name in PHOTOS]
+        rows = messages(bag, PHOTOS+CAMERAS, lambda own, i: (taken(own, i), i))
+        found = [dict(rows[name]) for name in PHOTOS]
         self.times = np.array(sorted(found[0].keys() & found[1].keys()), np.int64)
         self.pairs = np.array([[side[t] for side in found] for t in self.times.tolist()], np.int64).reshape(-1, 2)
-        (f, centre, _, _), (g, other, shift, _) = (calibration(self._data(rows[name][0])) for name in CAMERAS)
+        (f, centre, _, _), (g, other, shift, _) = (calibration(self._data(rows[name][0][1])) for name in CAMERAS)
         if abs(f-g) > 1e-6*f or np.abs(np.subtract(centre, other)).max() > 1e-6*f:
             raise ValueError('The two cameras differ, so the photos are not rectified as a pair')
         self.camera = f, centre, -shift/f
@@ -143,42 +176,67 @@ class Recording:
     def __len__(self):
         return len(self.pairs)
 
-    def _time(self, i):
-        """Only the head of the message is read. A photo has almost a megabyte."""
-        with self.bag.blobopen('messages', 'data', i, readonly=True) as data:
-            return Message(data.read(12)).time()
-
     def _data(self, i):
         with self.one:
             return self.bag.execute('SELECT data FROM messages WHERE id = ?', (i,)).fetchone()[0]
 
     def photos(self, n):
-        """Left and right grey photo of pair n."""
-        out = []
-        for i in self.pairs[n].tolist():
-            image, time = photo(self._data(i))
-            if time != self.times[n]:
-                raise ValueError(f'Photo {i} has another time than the list says')
-            out.append(image)
-        return out
+        """Left and right grey photo of pair n, from the grey copy if there is one."""
+        n = range(len(self))[n]
+        copy = self._copy(n//GROUP)
+        if copy:
+            file, start, kind = copy
+            data = b''
+            while len(data) < kind.itemsize:
+                piece = os.pread(file, kind.itemsize-len(data), start+n % GROUP*kind.itemsize+len(data))
+                if not piece:
+                    raise ValueError(f'The grey copy ends before pair {n}')
+                data += piece
+            row = np.frombuffer(data, kind)[0]
+            found = [(image.copy(), row['time']) for image in row['pair']]
+        else:
+            found = [photo(self._data(i)) for i in self.pairs[n].tolist()]
+        if any(time != self.times[n] for _, time in found):
+            raise ValueError(f'Photo pair {n} has another time than the list says')
+        return [image for image, _ in found]
+
+    def groups(self):
+        """The files of the grey copy, whether they are there or not."""
+        return [self.folder/f'{first:06}.npy' for first in range(0, len(self), GROUP)]
+
+    def _copy(self, group):
+        """Open file, where its first pair begins, and the layout of a pair. Nothing if it is not there yet."""
+        if not self.copies.get(group) and self.folder and self.groups()[group].exists():
+            rows = np.load(self.groups()[group], mmap_mode='r')
+            self.copies[group] = os.open(self.groups()[group], os.O_RDONLY), rows.offset, rows.dtype
+        return self.copies.get(group)
+
+    def keep(self, group):
+        """Writes one file of the grey copy, GROUP pairs."""
+        file, first = self.groups()[group], group*GROUP
+        if file.exists():
+            return
+        pairs = [self.photos(n) for n in range(first, min(first+GROUP, len(self)))]
+        rows = np.zeros(len(pairs), [('time', '<i8'), ('pair', 'u1', np.shape(pairs[0]))])
+        rows['time'], rows['pair'] = self.times[first:first+GROUP], pairs
+        file.parent.mkdir(parents=True, exist_ok=True)
+        new = file.with_suffix('.tmp.npy')
+        np.save(new, rows)
+        new.replace(file)
 
 
 def truth(bag):
     """For scoring only: times (ns) and poses of the marker on the camera, from motion capture."""
-    db = sqlite3.connect(f'file:{Path(bag).resolve()}?mode=ro', uri=True)
-    times, rows = [], []
-    for i in messages(db, (TRUE,))[TRUE]:
-        m = Message(db.execute('SELECT data FROM messages WHERE id = ?', (i,)).fetchone()[0])
-        times.append(m.header())
-        rows.append(m.numbers('d', 7))
+    times, rows = zip(*messages(bag, (TRUE,), pose)[TRUE])
     order = np.argsort(times, kind='stable')
-    return np.array(times, np.int64)[order], np.array(rows)[order]  # x, y, z in m, and the turn as x, y, z, w
+    return np.array(times, np.int64)[order], np.array(rows)[order]
 
 
 def camera_poses(times, rows, at, longest=.2):
     """For scoring only: true poses of the left camera at these times (ns), and which of them are known. times, rows: from truth(). Between
-    two measurements at most `longest` seconds apart the motion counts as even."""
-    keep = np.r_[True, np.diff(times) > 0]
+    two measurements at most `longest` seconds apart the motion counts as even. A pose that is exactly the one before is no new measurement:
+    the cameras on the walls have lost the marker."""
+    keep = np.r_[True, (np.diff(times) > 0) & (np.diff(rows, axis=0) != 0).any(1)]
     times, rows = times[keep], rows[keep]
     at = np.asarray(at, np.int64)
     k = np.clip(np.searchsorted(times, at, 'right'), 1, len(times)-1)
@@ -190,6 +248,11 @@ def camera_poses(times, rows, at, longest=.2):
     out[:, :3, 3] = rows[k-1, :3]+share[:, None]*(rows[k, :3]-rows[k-1, :3])
     known = (gap <= longest*1e9) & (at >= times[0]) & (at <= times[-1])
     return out @ joined(*MARKER, *MOUNT), known
+
+
+def measured(poses):
+    """For scoring only: the same true poses, if the camera sits on the marker as the practice drive says."""
+    return poses @ np.linalg.inv(joined(*MARKER, *MOUNT)) @ joined(MEASURED)
 
 
 if __name__ == '__main__':

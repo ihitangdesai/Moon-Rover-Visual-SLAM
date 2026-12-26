@@ -187,7 +187,7 @@ class Shown:
         size, pitch = r.photo(0)[0].shape[::-1], 0 if r.road else 20
         self.r, self.vo, self.seen = r, SimpleNamespace(previous=None), {}
         self.keys = getattr(r, 'keys', None)
-        self.view = LiveView(self.vo, self.seen, getattr(r, 'route', r.name) if self.keys else r.name, first, r.count-1, size, r.camera[0], r.camera[2], pitch,
+        self.view = LiveView(self.vo, self.seen, 'Final_test' if getattr(r, 'last', False) else getattr(r, 'route', r.name) if self.keys else r.name, first, r.count-1, size, r.camera[0], r.camera[2], pitch,
                              note='relief patches')
 
     def frame(self, k, pair, relief, given, seconds):

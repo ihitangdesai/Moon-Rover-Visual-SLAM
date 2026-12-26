@@ -10,6 +10,7 @@ import numpy as np
 
 import tools.relief_run as run
 from tests.test_relief import CAMERA, drive
+from tools.live_view import true_path
 
 
 class Stop(Exception):
@@ -51,6 +52,16 @@ class ReliefRunTests(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 run.read(Path(folder)/'none.png')
             wait.assert_not_called()
+
+    def test_the_live_page_does_not_know_a_drive_of_the_final_test(self):
+        """Under its own name the page would look up the true path and show the error during the run."""
+        photo, names = np.zeros((20, 30), np.uint8), []
+        route = lambda **more: SimpleNamespace(photo=lambda k: (photo, photo), road=True, count=9, camera=CAMERA, name='KITTI_07_rule', route='KITTI_07', **more)
+        with patch.object(run, 'LiveView', lambda vo, seen, name, *a, **kw: names.append(name)):
+            for r in (route(keys=[0, 1], last=True), route(keys=None, last=True), route(keys=[0, 1], last=False), route(keys=None)):
+                run.Shown(r, 0)
+        self.assertEqual(names, ['Final_test', 'Final_test', 'KITTI_07', 'KITTI_07_rule'])
+        self.assertIsNone(true_path('Final_test'))
 
     def test_freeze_needs_a_passed_report_of_the_same_code(self):
         with TemporaryDirectory() as out:

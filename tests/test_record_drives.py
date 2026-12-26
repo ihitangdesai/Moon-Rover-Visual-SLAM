@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import cv2 as cv
@@ -18,6 +19,76 @@ class RouteTests(unittest.TestCase):
         for name in ('KITTI_07', 'KITTI_10', 'Moon_6', 'Moon_7', 'Moon_8', 'Moon_9', 'Back_6'):
             with self.assertRaises(SystemExit):
                 Route(name)
+
+    def test_the_final_test_opens_once_and_only_for_the_same_code(self):
+        def refused(name, why):
+            with self.assertRaisesRegex(SystemExit, why):
+                Route(name)
+        opened, code = [], {'visual_slam/a.py': '1', 'tools/moon_lab.py': '2', 'tools/other.py': '3'}
+        self.assertGreater(len(record_drives.whole_code()), 40)
+        self.assertLess(set(record_drives.MAY_CHANGE), set(record_drives.whole_code()))
+        with tempfile.TemporaryDirectory() as root, mock.patch.multiple(record_drives, LAST=Path(root)), mock.patch('builtins.print'), \
+                mock.patch.object(Route, 'open', lambda r, name: opened.append(name)), mock.patch.object(Route, 'open_all', lambda r, name: opened.append(name)):
+            for name in ('KITTI_07', 'KITTI_07_rule', 'Lab_2', 'Lab_2_rule'):
+                refused(name, 'closed until the final test')
+            with mock.patch.object(record_drives, 'whole_code', lambda: dict(code)):
+                record_drives.open_final()
+                for name in ('KITTI_07', 'KITTI_07_rule', 'Lab_2', 'Lab_2_rule'):
+                    Route(name)
+                for name in ('KITTI_10', 'KITTI_10_rule', 'Moon_8'):
+                    with self.assertRaises(SystemExit):
+                        Route(name)
+                with self.assertRaises(FileExistsError):
+                    record_drives.open_final()
+                with self.assertRaisesRegex(SystemExit, 'nothing'):
+                    record_drives.reopen_final('no reason to')
+                code['tools/moon_lab.py'] = '4'  # the reader stopped with an error and was repaired
+                refused('KITTI_07_rule', 'changed after KITTI_07 was opened: tools/moon_lab.py')
+                with self.assertRaises(SystemExit):
+                    record_drives.reopen_final(' ')
+                record_drives.reopen_final('a topic had another name')
+                Route('Lab_2')
+                for name in ('visual_slam/a.py', 'tools/other.py', 'tools/new.py'):  # what finds the path stays as it is
+                    code[name], before = '5', dict(code)
+                    refused('KITTI_07', name)
+                    with self.assertRaisesRegex(SystemExit, name):
+                        record_drives.reopen_final('better now')
+                    code.pop(name) if name == 'tools/new.py' else code.update({name: {'visual_slam/a.py': '1', 'tools/other.py': '3'}[name]})
+                Route('KITTI_07')
+                told = json.loads((Path(root)/'opened.json').read_text())
+        self.assertEqual((told['opens'], [(r['why'], r['before']) for r in told['repairs']]), (['KITTI_07', 'Lab_2'], [('a topic had another name', {'tools/moon_lab.py': '2'})]))
+        self.assertEqual(opened, ['KITTI_07', 'KITTI_07_rule', 'Lab_2', 'Lab_2_rule', 'Lab_2', 'KITTI_07'])
+
+    def test_a_first_look_at_the_final_test_tells_only_how_much_is_there(self):
+        photo, said = np.random.default_rng(0).integers(0, 255, (20, 30), np.uint8), []
+        route = SimpleNamespace(times=[0, 1, 2, 3], camera=CAMERA, any_photo=lambda n: [photo, photo])
+        true = np.tile(np.eye(4), (4, 1, 1)), np.array([True, False, False, True])
+        with mock.patch.object(record_drives, 'Route', lambda name: route), mock.patch('builtins.print', lambda text, **kw: said.append(text)), \
+                mock.patch('tools.global_ba_report.true_everywhere', lambda r: true):
+            record_drives.check_final()
+            self.assertEqual(len(said), 2)
+            self.assertIn('4 photo pairs of 30 x 20', said[1])
+            self.assertIn('2 known true poses, at most 2 photos without one', said[1])
+            true[0][3, 0, 3] = np.nan
+            with self.assertRaisesRegex(SystemExit, 'KITTI_07: 4 true poses for 4 photos, 2 of them known'):
+                record_drives.check_final()
+            route.any_photo = lambda n: [photo, np.zeros_like(photo)][:1]
+            with self.assertRaisesRegex(SystemExit, 'photo pair 0'):
+                record_drives.check_final()
+
+    def test_what_belongs_to_the_final_test_stays_apart(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.multiple(record_drives, LAST=Path(root)/'last', PICKED=Path(root)/'picked', refuse_closed=lambda name: None), \
+                mock.patch.object(Route, 'open', lambda r, name: setattr(r, 'name', name)), mock.patch.object(Route, 'open_all', lambda r, name: setattr(r, 'name', name)):
+            last = Path(root)/'last'
+            r = Route('KITTI_07')
+            self.assertEqual((r.features(3), r.motion(3)), (last/'features/KITTI_07/000003.npz', last/'motions/KITTI_07/000003.npz'))
+            r = Route('KITTI_07_rule')
+            r.route, r.road, r.keys = 'KITTI_07', True, [0, 4, 9]
+            self.assertEqual((r.features(2), r.motion(2)), (last/'features/KITTI_07/000009.npz', last/'picked/motions/KITTI_07/000004_000009.npz'))  # features of every photo of a road are there
+            r = Route('Lab_2_rule')
+            r.route, r.road, r.keys = 'Lab_2', False, [0, 5, 10]
+            self.assertEqual((r.features(2), r.motion(2)), (last/'picked/features/Lab_2/000010.npz', last/'picked/motions/Lab_2/000005_000010.npz'))
+            self.assertEqual(r.picked, last/'picked/Lab_2_rule.npz')
 
     def test_a_drive_out_and_back_takes_the_way_out_from_the_whole_route(self):
         """Two photos in between were driven before. Way back: photo numbers go down, times still go up."""

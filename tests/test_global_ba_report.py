@@ -11,8 +11,8 @@ from scipy.spatial.transform import Rotation
 
 from tools import global_ba_report
 from tools.global_ba_report import (
-    at_photos, clearly, errors, false_loops, false_steps, filled, found_again, judge_camera, judge_first, judge_keys, judge_returns, judge_steps, judge_whole, loop_errors, places,
-    report_first, report_keys, report_loops, turned, worse)
+    at_photos, clearly, errors, false_loops, false_steps, filled, found_again, judge_camera, judge_final, judge_first, judge_keys, judge_returns, judge_steps, judge_whole, loop_errors,
+    places, report_final, report_first, report_keys, report_loops, turned, worse)
 
 
 def path(count=60, seed=0):
@@ -79,6 +79,27 @@ class ReturnTests(unittest.TestCase):
         self.assertLess(found['fit'], .1*found['laid'])  # nearly a turn of the whole path, which the fit takes out
         self.assertAlmostEqual(found['short'], 30/59, delta=.02)
         self.assertAlmostEqual(errors(P, T, 59)['end'], 0)
+
+    def test_a_truth_that_knows_places_but_not_directions(self):
+        """As the marker in the laboratory: turned on the camera by 4 degrees, and a step of noise in its direction at the first photo."""
+        T = path(400, 5)
+        T[:, :3, 3] *= .1
+        turned, true = np.eye(4), T.copy()
+        turned[:3, :3] = Rotation.from_euler('x', 4, degrees=True).as_matrix()
+        true = true @ turned
+        P = T.copy()
+        P[:, :3, 3] *= 1.01  # the path itself is off by 1%
+        way = np.linalg.norm(np.diff(T[::15, :3, 3], axis=0), axis=1).sum()
+        self.assertGreater(way, 10)
+        one, some, right = errors(P, true, 0), errors(P, true, 0, 5.), errors(P, T, 0)
+        self.assertGreater(one['laid'], 3*right['laid'])
+        self.assertLess(some['laid'], 1.2*right['laid'])
+        self.assertLess(some['end'], 1.5*right['end'])
+        self.assertAlmostEqual(some['fit'], one['fit'], 9)
+        whole = errors(P, true, 0, 1000.)  # longer than the drive: the best fit of all places
+        self.assertAlmostEqual(whole['laid'], whole['fit'], 9)
+        later = errors(P, true, 200, 2.)
+        self.assertLess(later['laid'], 1.5*errors(P, T, 200)['laid'])
 
     def test_loops_against_the_truth(self):
         T, pairs, right = path(), np.array([[50, 3], [52, 5]]), []
@@ -234,6 +255,99 @@ class KeyTests(unittest.TestCase):
                 self.assertFalse(report_loops(folder/'rule', 42, 7))
             self.assertIn('worse from the start', said.getvalue())
             self.assertIn('false loops: KITTI_06 7', said.getvalue())
+
+
+class FinalTests(unittest.TestCase):
+    """Stage 6: the closed drives against today's loop closure."""
+
+    def test_marks_on_a_road(self):
+        def marks(**change):
+            v = [dict(whole=True, driven=dict(fit=3., laid=6.), today=dict(fit=1., laid=2.), new=dict(fit=.5, laid=1.5), loops=3, false=0) for _ in range(5)]
+            for k, row in change.items():
+                v[int(k[1:])].update(row)
+            return [k for k, good in judge_final(dict(KITTI_07=v)).items() if not good]
+        self.assertEqual(marks(), [])
+        self.assertEqual(marks(s0=dict(loops=0)), [])
+        self.assertEqual(marks(s0=dict(loops=0), s1=dict(loops=0)), ['KITTI_07: a true loop in at least four seeds'])
+        self.assertEqual(marks(s0=dict(loops=0), s1=dict(loops=1, false=1)), ['KITTI_07: no false loop', 'KITTI_07: a true loop in at least four seeds'])
+        self.assertEqual(marks(s2=dict(new=dict(fit=3.6, laid=1.5))), ["KITTI_07: lower error than today's loop closure after the fit"])
+        self.assertEqual(marks(s2=dict(new=dict(fit=.5, laid=4.1))), ["KITTI_07: lower error than today's loop closure from the start"])
+        self.assertEqual(len(marks(s4=dict(whole=False))), 3)  # a lost drive meets no mark, but four seeds have a true loop
+        gone = dict(driven=None, today=None)
+        self.assertEqual(marks(s4=gone), [])  # today's program got lost there, so the other four are compared
+        self.assertEqual(marks(s3=dict(today=dict(fit=.1, laid=2.)), **{f's{k}': gone for k in (0, 1, 2, 4)}), ["KITTI_07: lower error than today's loop closure after the fit"])
+        self.assertEqual(marks(**{f's{k}': gone for k in range(5)}), [])
+
+    def test_marks_in_the_laboratory(self):
+        row = lambda fit, laid, driven=1.: dict(whole=True, driven=dict(fit=driven, laid=driven), today=dict(fit=1., laid=1.), new=dict(fit=fit, laid=laid), loops=0, false=0)
+        failed = lambda *v: [k for k, good in judge_final(dict(Lab_2=list(v))).items() if not good]
+        good, better = row(.9, .9), ['Lab_2: lower error than without global BA, after the fit and from the start, in at least four seeds']
+        self.assertEqual(failed(good, good, good, good, row(1.1, 1.1)), [])
+        self.assertEqual(failed(good, good, good, row(.9, 1.1), row(1.1, .9)), better)  # the same four seeds in both
+        self.assertEqual(failed(good, good, good, *[row(.9, .9, driven=.8)]*2), better)  # today's loops made the driven path worse
+        self.assertEqual(failed(good, good, good, good, dict(whole=False)), ['Lab_2: to the end in every seed'])
+
+    def test_report_from_files_is_given_once(self):
+        T, keys = path(60, 3), np.array([0, 7, 20, 41])
+        motions = np.linalg.inv(T[[max(k for k in keys if k <= n) for n in range(60)]]) @ T
+        long = lambda X, by: np.array([np.block([[x[:3, :3], by*x[:3, 3:]], [np.zeros((1, 3)), np.ones((1, 1))]]) for x in X])
+        known = np.arange(60) >= 5  # in the laboratory the cameras on the walls see the rover only from photo 5 on
+
+        class Route:
+            def __init__(self, name):
+                self.route, self.road, self.picked = name.removesuffix('_rule'), name.startswith('KITTI'), folder/'picked.npz'
+                self.lab = mock.Mock(times='times of the photos')
+
+            def truth_all(self):
+                return T
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(global_ba_report, 'Route', Route), \
+                mock.patch('tools.moon_lab.truth', lambda bag: ('times', 'rows')), mock.patch('tools.moon_lab.camera_poses', lambda *a: (T, known)):
+            folder = Path(folder)
+            for d in ('drives', 'loops', 'whole'):
+                (folder/d).mkdir()
+            np.savez(folder/'picked.npz', keys=keys, motions=motions)
+            loop = lambda a, b, by=1.: (long(np.linalg.inv(T[keys[a]]) @ T[keys[b:b+1]], by))
+            for seed in (42, 7):
+                for name, P in (('KITTI_07', T), ('KITTI_07_rule', T[keys]), ('Lab_2_rule', T[keys])):
+                    np.savez(folder/f'drives/{name}_{seed}.npz', path=long(P, 1.1), lost=0)
+                for name, P in (('KITTI_07', T), ('Lab_2_rule', T[keys])):
+                    np.savez(folder/f'loops/today_{name}_{seed}.npz', after=long(P, 1.05), pairs=[(3, 0)])
+                np.savez(folder/f'loops/one_KITTI_07_rule_{seed}.npz', pairs=[(3, 0)], motions=loop(0, 3))
+                np.savez(folder/f'loops/one_Lab_2_rule_{seed}.npz', pairs=[(3, 0), (3, 1)], motions=np.concatenate([loop(0, 3), loop(1, 3, 1.1)]))  # nobody knows about the first, the second is false
+                for name in ('KITTI_07', 'Lab_2'):
+                    np.savez(folder/f'whole/{name}_rule_{seed}.npz', all=long(T, 1.01), used=True, look_paths=np.zeros((3, 1)), look_angles=[0, .01, -.004], seconds=5.)
+            said = StringIO()
+            with redirect_stdout(said):
+                report_final(folder, seeds=(42, 7))
+                judged = json.loads((folder/'report_final.json').read_text())
+                self.assertEqual((judged['passed'], len(judged['marks'])), (True, 6))
+                road, lab = (judged['drives'][n][1] for n in ('KITTI_07', 'Lab_2'))
+                self.assertEqual([road[k] for k in ('seed', 'loops', 'false', 'unknown', 'today_loops', 'looks', 'angles', 'known')], [7, 1, 0, 0, 1, 3, -.004, 60])
+                self.assertEqual([lab[k] for k in ('seed', 'loops', 'false', 'unknown', 'known', 'longest_gap')], [7, 2, 1, 1, 55, 5])
+                self.assertAlmostEqual(road['new']['too_long'], 1, places=6)
+                self.assertAlmostEqual(road['new']['starts'], errors(long(T, 1.01), T, 0)['laid'], places=9)  # photo 0 is the only 50th one with way left
+                self.assertGreater(lab['new']['measured_fit'], lab['new']['fit'])  # this true path has the marker where the file says
+                self.assertAlmostEqual(road['today']['laid']/road['new']['laid'], 5, places=6)
+                self.assertGreater(lab['driven']['laid'], 5*lab['new']['laid'])  # only the key photos of the driven path are off by a tenth of the way
+                with self.assertRaisesRegex(SystemExit, 'only once'):
+                    report_final(folder, seeds=(42, 7))
+                (folder/'report_final.json').unlink()  # and now with two lost drives, today's on the road and ours in the laboratory
+                for name in ('KITTI_07', 'Lab_2_rule'):
+                    np.savez(folder/f'drives/{name}_7.npz', path=T[keys][:2], lost=2)
+                    (folder/f'loops/today_{name}_7.npz').unlink()
+                (folder/'loops/one_Lab_2_rule_7.npz').unlink()
+                report_final(folder, seeds=(42, 7))
+                judged = json.loads((folder/'report_final.json').read_text())
+                self.assertEqual([k for k, good in judged['marks'].items() if not good], [
+                    'Lab_2: to the end in every seed', 'Lab_2: lower error than without global BA, after the fit and from the start, in at least four seeds'])
+                self.assertIsNone(judged['drives']['KITTI_07'][1]['today'])
+                (folder/'report_final.json').unlink()
+                (folder/'loops/one_KITTI_07_rule_7.npz').unlink()
+                with self.assertRaisesRegex(SystemExit, 'one_KITTI_07_rule_7'):
+                    report_final(folder, seeds=(42, 7))
+            self.assertIn('LOST, Lab_2_rule at key photo 2', said.getvalue())
+            self.assertRegex(said.getvalue(), 'seed     7: lost . lost . .*, KITTI_07 at key photo 2')
 
 
 if __name__ == '__main__':

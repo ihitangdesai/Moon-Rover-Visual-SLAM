@@ -7,6 +7,7 @@
   python -m tools.global_ba_report keys OUT WHOLE [plain]    stage 5: key photos of the rule against today's. plain: without the camera check
   python -m tools.global_ba_report first OUT WHOLE SEED      stage 5 after its first seed: whether the others are worth driving
   python -m tools.global_ba_report loops OUT SEED ...        stage 5 before the solves: whether a loop is false
+  python -m tools.global_ba_report final OUT                 stage 6, once: both closed drives against today's loop closure
 """
 import json
 import sys
@@ -15,7 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from tools.find_returns import level, make_layer
-from tools.record_drives import BACK, PLANTED, RESULTS, RULE, USED, Route
+from tools.record_drives import BACK, FINAL, LABS, PLANTED, RESULTS, RULE, USED, Route
 from tools.relief_run import SEEDS, STEP
 from visual_slam.drive_record import apart
 from visual_slam.key_photos import at_photos
@@ -96,21 +97,33 @@ ROADS, LATE = ('KITTI_00', 'KITTI_05', 'KITTI_06'), 4400  # the return at the en
 SHORT = 30  # key photos
 
 
-def errors(P, T, at):
-    """Metres between a path and the true one: after the best fit, and laid on each other at photo `at`. short: over 30 key photos."""
+def errors(P, T, at, metres=0.):
+    """Metres between a path and the true one: after the best fit, and laid on each other at photo `at`. short: over 30 key photos. With `metres` they
+    are laid on each other by the places of so much of the way after `at`, for a truth that knows places well and directions badly."""
     P, T = (np.linalg.inv(X[at]) @ X for X in (np.asarray(P), np.asarray(T)[:len(P)]))
     rms = lambda e: float(np.sqrt((e**2).sum(1).mean()))
     a, b = P[:, :3, 3], T[:, :3, 3]
-    p, t = a-a.mean(0), b-b.mean(0)
-    U, _, V = np.linalg.svd(p.T @ t)
-    turn = U @ np.diag([1, 1, np.sign(np.linalg.det(U @ V))]) @ V
+
+    def onto(n):
+        """Path a, turned and moved so that its places in n (a slice) lie best on the true ones."""
+        p, t = a[n].mean(0), b[n].mean(0)
+        U, _, V = np.linalg.svd((a[n]-p).T @ (b[n]-t))
+        return (a-p) @ U @ np.diag([1, 1, np.sign(np.linalg.det(U @ V))]) @ V+t
+    first = a
+    if metres:
+        way = np.cumsum(np.linalg.norm(np.diff(b[at::SHORT//2], axis=0), axis=1))  # measured over 15 photos, or the noise of a still camera counts
+        first = onto(slice(at, at+SHORT//2*(np.searchsorted(way, metres)+1)+1))
     far = [(np.linalg.inv(X[:-SHORT]) @ X[SHORT:])[:, :3, 3] for X in (P, T)]
-    return dict(fit=rms(p @ turn-t), laid=rms(a-b), end=float(np.linalg.norm(a[-1]-b[-1])), short=rms(far[0]-far[1]))
+    return dict(fit=rms(onto(slice(None))-b), laid=rms(first-b), end=float(np.linalg.norm(first[-1]-b[-1])), short=rms(far[0]-far[1]))
 
 
 def start(name):
     """Photo at which paths are laid on each other. The reference of KITTI 00 begins with a filled gap of 13 photos."""
     return 20 if name.startswith('KITTI') else 0
+
+
+FIRST = 5.  # m. In the laboratory the cameras on the walls know the place of the marker to millimetres, but its direction only to about a degree. And it
+# sits 3.8 degrees turned against what the data set's file says. Both were measured on the practice drive, before the closed drive was opened
 
 
 def loop_errors(pairs, motions, T):
@@ -413,6 +426,146 @@ def report_keys(out, whole, plain='', names=KEYS, seeds=SEEDS):
     print(f"Stage 5 {'PASSED' if all(marks.values()) else 'FAILED'}")
 
 
+# ---------- Stage 6 ----------
+
+def judge_final(rows):
+    """rows: {drive: [per seed: dict(whole: ours drove to the end, and if so driven, today, new: errors, loops, false: of the new loops)]}. today is
+    None in a seed in which today's program got lost, on a road. Then this seed cannot be compared."""
+    marks = {}
+    for name, v in rows.items():
+        there, enough = [r for r in v if r['whole']], min(4, len(v))
+        whole = len(there) == len(v)
+        if name.startswith('KITTI'):
+            both = [r for r in there if r['today']]
+            marks[f'{name}: no false loop'] = whole and not any(r['false'] for r in v)
+            marks[f'{name}: a true loop in at least four seeds'] = sum(r['loops'] > r['false'] for r in there) >= enough
+            for key, words in (('fit', 'after the fit'), ('laid', 'from the start')):
+                marks[f"{name}: lower error than today's loop closure {words}"] = whole and (not both or np.mean([r['new'][key] for r in both]) < np.mean([r['today'][key] for r in both]))
+        else:
+            better = [all(r['new'][key] < min(r['today'][key], r['driven'][key]) for key in ('fit', 'laid')) for r in there]  # a false loop must not make it easy
+            marks[f'{name}: to the end in every seed'] = whole
+            marks[f'{name}: lower error than without global BA, after the fit and from the start, in at least four seeds'] = sum(better) >= enough
+    return {k: bool(v) for k, v in marks.items()}
+
+
+def true_everywhere(r):
+    """True pose of every photo of a drive with the rule's key photos, and which of them are known."""
+    if r.route not in LABS:
+        T = r.truth_all()
+        return T, np.ones(len(T), bool)
+    from tools.moon_lab import camera_poses, truth
+    return camera_poses(*truth(LABS[r.route][0]), r.lab.times)
+
+
+def driven(name):
+    """The drives of a final test: with the rule's key photos, and as today's program takes them. That is every photo of a road."""
+    return [name+RULE]+[name]*Route(name+RULE).road
+
+
+def lost(out, name, seed):
+    """{drive: key photo} of those that lost their path in this seed."""
+    gone = {}
+    for drive in driven(name):
+        file = Path(out)/'drives'/f'{drive}_{seed}.npz'
+        if file.exists():
+            with np.load(file) as z:
+                if int(z['lost']):
+                    gone[drive] = int(z['lost'])
+    return gone
+
+
+def needed(out, name, seed):
+    """Files that one seed of the final test is judged with. A lost drive has no others."""
+    drives, gone = driven(name), lost(out, name, seed)
+    new = [f'loops/one_{drives[0]}', f'whole/{drives[0]}'] if drives[0] not in gone else []
+    return [Path(out)/f'{f}_{seed}.npz' for f in [f'drives/{d}' for d in drives]+new+[f'loops/today_{drives[-1]}']*(drives[-1] not in gone)]
+
+
+def longest_gap(known):
+    """Most photos in a row without a known true pose."""
+    edges = np.diff(np.r_[False, ~np.asarray(known), False].astype(int))
+    return int(np.max(np.flatnonzero(edges < 0)-np.flatnonzero(edges > 0), initial=0))
+
+
+def too_long(P, T):
+    """How much too long a path is, in %, by the size that fits the true one best. A diagnosis, no path is ever scaled."""
+    p, t = (X[:, :3, 3]-X[:, :3, 3].mean(0) for X in (P, T))
+    U, S, V = np.linalg.svd(p.T @ t)
+    return float(100*((p**2).sum()/(S*[1, 1, np.sign(np.linalg.det(U @ V))]).sum()-1))
+
+
+def many_starts(P, T, metres=0.):
+    """Mean error from the start, if every 50th photo is the start in turn. One photo alone can be lucky. In the laboratory every 500th, while there is way enough left."""
+    way = np.r_[0, np.cumsum(np.linalg.norm(np.diff(T[::SHORT//2, :3, 3], axis=0), axis=1))]
+    starts = [k for k in range(0, len(T)-SHORT-1, 500 if metres else 50) if way[-1]-way[k//(SHORT//2)] > 1.5*metres] or [0]
+    return float(np.mean([errors(P, T, k, metres)['laid'] for k in starts]))
+
+
+def of_final(out, name, seed, T, known):
+    """One seed of the final test. T, known: from true_everywhere()."""
+    from tools.moon_lab import measured
+    out, r, drives, gone = Path(out), Route(name+RULE), driven(name), lost(out, name, seed)
+    if drives[0] in gone:
+        return dict(seed=seed, whole=False, lost=gone)
+    with np.load(r.picked) as z:
+        keys, motions = z['keys'], z['motions']
+    first, lab, true = start(name), r.route in LABS, T[known]
+
+    def score(path):
+        P = (path if len(path) == len(T) else at_photos(path, keys, motions))[known]
+        more = dict(starts=many_starts(P, true, FIRST*lab), too_long=too_long(P, true))
+        if lab:
+            better = errors(P, measured(true), first, FIRST)
+            more |= dict(by_direction=errors(P, true, first)['laid'], measured_fit=better['fit'], measured_laid=better['laid'])
+        return errors(P, true, first, FIRST*lab) | more
+    now = {}
+    if drives[-1] not in gone:
+        with np.load(out/'drives'/f'{drives[-1]}_{seed}.npz') as z, np.load(out/'loops'/f'today_{drives[-1]}_{seed}.npz') as old:
+            now = dict(driven=score(z['path']), today=score(old['after']), today_loops=len(old['pairs']))
+    with np.load(out/'loops'/f'one_{name}{RULE}_{seed}.npz') as new, np.load(out/'whole'/f'{name}{RULE}_{seed}.npz') as solved:
+        ends = known[keys[new['pairs']]].all(1)  # a loop can only be judged where both ends are known
+        off = loop_errors(keys[new['pairs']][ends], new['motions'][ends], T)
+        return dict(dict(seed=seed, whole=True, lost=gone, driven=None, today=None, today_loops=0), **now, new=score(solved['all']), loops=len(ends), false=int(false_loops(off, name).sum()),
+                    unknown=int((~ends).sum()), used=bool(solved['used']), looks=len(solved['look_paths']), angles=float(solved['look_angles'][-1]),
+                    seconds=float(solved['seconds']), keys=len(keys), photos=len(motions), known=int(known.sum()), longest_gap=longest_gap(known),
+                    way=float(np.linalg.norm(np.diff(true[::5, :3, 3], axis=0), axis=1).sum()))
+
+
+TOLD = dict(fit='after the fit', laid='from the start', end='end', starts='mean of many starts', by_direction='from the first direction', measured_fit='marker as measured, after the fit',
+            measured_laid='and from the start')
+
+
+def report_final(out, seeds=SEEDS):
+    """Both drives at once, and only once."""
+    out, rows = Path(out), {}
+    file = out/'report_final.json'
+    if file.exists():
+        raise SystemExit('This was judged already, and it is judged only once')
+    missing = [f.name for n in FINAL for s in seeds for f in needed(out, n, s) if not f.exists()]
+    if missing:
+        raise SystemExit(f'{len(missing)} results are missing: {", ".join(missing[:9])}')
+    for name in FINAL:
+        T, known = true_everywhere(Route(name+RULE))
+        rows[name] = v = [of_final(out, name, s, T, known) for s in seeds]
+        there = [r for r in v if r['whole']]
+        if there:
+            r = there[0]
+            print(f"{name}: {r['photos']} photos, {r['keys']} key photos, {r['way']:.0f} m, {r['known']} known true poses, at most {r['longest_gap']} photos without one\n   mean error in m, as driven | today's loop closure | new")
+            for key, words in TOLD.items():
+                if key in r['new']:
+                    print(f'   {words:34}', ' | '.join(f'{np.mean(x):.4f}' if (x := [r[w][key] for r in there if r[w]]) else 'lost' for w in ('driven', 'today', 'new')))
+            print(f"   new path too long by {np.mean([r['new']['too_long'] for r in there]):+.3f}% | loops {[r['loops'] for r in there]}, false {[r['false'] for r in there]}, not to be judged {[r['unknown'] for r in there]}, "
+                  f"today's {[r['today_loops'] for r in there]} | camera check used {[r['used'] for r in there]}, looks {[r['looks'] for r in there]}", flush=True)
+        for r in v:
+            told = lambda w: f"{r[w]['fit']:.4f} / {r[w]['laid']:.4f}" if r[w] else 'lost'
+            print(f"   seed {r['seed']:5}: "+(f"{told('driven')} | {told('today')} | {told('new')}" if r['whole'] else 'LOST')+''.join(f', {d} at key photo {k}' for d, k in r['lost'].items()))
+    marks = judge_final(rows)
+    file.write_text(json.dumps(dict(passed=all(marks.values()), marks=marks, drives=rows), indent=1))
+    for mark, good in marks.items():
+        print('ok  ' if good else 'FAIL', mark)
+    print(f"Stage 6 {'PASSED' if all(marks.values()) else 'FAILED'}. The seeds share nearly all of their error, so each drive counts as about one sample")
+
+
 if __name__ == '__main__':
-    good = dict(steps=report_steps, returns=report_returns, whole=report_whole, camera=report_camera, keys=report_keys, first=report_first, loops=report_loops)[sys.argv[1]](*sys.argv[2:])
+    good = dict(final=report_final, steps=report_steps, returns=report_returns, whole=report_whole, camera=report_camera, keys=report_keys, first=report_first, loops=report_loops)[sys.argv[1]](*sys.argv[2:])
     sys.exit(3 if good is False else 0)  # 3: stop
