@@ -1,7 +1,7 @@
 """Drives recorded routes with relief patches, as built in, and keeps what was measured. For the stages of GLOBAL_BA_PLAN.md.
 
   python -m tools.record_drives OUT KITTI_06 SEED [live]      the same command goes on after an interruption
-  python -m tools.record_drives features Moon_2_lens FIRST LAST   ASIFT's features and stereo matches of bent photos
+  python -m tools.record_drives features Moon_2_lens FIRST LAST   ASIFT's features and stereo matches. Only the roads have theirs already
   python -m tools.record_drives motions Back_0 FIRST LAST     ASIFT's motions, from saved features. Only for the kinds below
   python -m tools.record_drives choose KITTI_06_rule          the key photos that the rule of key_photos.py picks among all photos
   python -m tools.record_drives grey Lab_rule GROUP           grey copy of 400 photo pairs of a laboratory recording, see moon_lab.py
@@ -37,7 +37,7 @@ from visual_slam.key_photos import ENOUGH, SURE, Follower
 from visual_slam.relief import ReliefWindow, prepare
 
 RESULTS = Path('/mnt/e/LuSNAR_results')
-OWN, EARLIER, BENT = RESULTS/'global_ba_v1/out/motions', RESULTS/'less_drift_v1/working/out/motions', RESULTS/'global_ba_v1/out/features'
+OWN, EARLIER, NEW = RESULTS/'global_ba_v1/out/motions', RESULTS/'less_drift_v1/working/out/motions', RESULTS/'global_ba_v1/out/features'
 USED = 'KITTI_00', 'KITTI_05', 'KITTI_06', 'Moon_1', 'Moon_2', 'Moon_3', 'Moon_4', 'Moon_5'
 BACK = tuple(f'Back_{k}' for k in range(6))
 PLANTED = 'turned', 'lens'
@@ -229,16 +229,11 @@ class Route(relief_run.Route):
     def features(self, k):
         if self.keys is not None:
             n = self.keys[k]
-            if self.route not in LABS and (self.road or n % relief_run.STEP == 0):  # known from the drives over every photo, or every fifth
-                return Route(self.route).features(n if self.road else n//relief_run.STEP)
-            return self.picked.parent/'features'/self.route/f'{n:06}.npz'
+            return Route(self.route).features(n) if self.road else self.picked.parent/'features'/self.route/f'{n:06}.npz'  # of a road every photo is known
         if self.last:
             return LAST/'features'/self.name/f'{k:06}.npz'
-        if self.bent:
-            return BENT/self.name/f'{k:06}.npz'
-        if self.photos:
-            from tools.loop_drive import feature_file
-            return feature_file(RESULTS/'loop_closure_v1/stage1b', self.route, self.photos[k])
+        if not self.road:  # never those of earlier studies: their points were computed with the middle of the photo half a pixel off
+            return NEW/self.name/f'{k:06}.npz'
         if self.name == 'KITTI_00':
             return RESULTS/'loop_closure_v1/stage3a/features/00'/f'{k:06}.npz'
         return super().features(k)
@@ -305,12 +300,11 @@ class Source:
 
 
 def features(name, first, last):
-    """ASIFT's features and stereo matches, five seeds, of bent photos, of key photos that the rule picked, and for the final test. The others are
-    from earlier studies."""
+    """ASIFT's features and stereo matches, five seeds. Only those of the roads driven before the final test are from earlier studies."""
     from tools.loop_features import SEEDS, estimator, save
     from tools.stream_replay import quiet
     r = Route(name)
-    if not r.bent and r.keys is None and not r.last:
+    if r.road and r.keys is None and not r.last:
         raise SystemExit(f'{name} has its features already')
     cv.setNumThreads(1)
     core = estimator(2, r.cameras).core

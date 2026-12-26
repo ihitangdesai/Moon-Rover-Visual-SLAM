@@ -8,6 +8,7 @@ Newest first. Git history has the detail.
 - **Known weakness:** a single wrong step can go unnoticed. On KITTI 07 a truck crosses in front of the car, and the path is 2.3 m off within one second. In the laboratory two of five runs take a wrong step of 6 to 7 cm on gravel that looks alike everywhere. Published results on KITTI 07 are better than ours. Next step.
 - **Sixth code review:** 6 findings, all in tools and in the live page, all fixed with a test. No result changed. The live page now also shows photos that are only followed, and a photo that cannot be read for a moment no longer costs a whole drive.
 - **Found while building it in:** on KITTI 06 the finished program first ended .49 mm away from the tested tools. The points behind every loop had been rounded in another order, which changed the loops' weights in the 8th digit, and every further look at the photos enlarges such a difference. A second, smaller rounding turned up on the way. Both fixed, each with a test.
+- **A fault in the test tools, found the same way:** on the Moon they looked for loops with 3D points from older files, computed with the middle of the photo half a pixel off. The program itself never did. On Moon 5 the two were .80 mm apart. With right points they agree there as well (2,231,306 views, 1,599 photos). Repaired, with a test. No number in the README depends on it.
 - **Progress page** for long runs, on the own computer only: `python -m tools.progress PLAN.json`.
 
 ## 2026-12-25

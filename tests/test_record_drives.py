@@ -109,6 +109,7 @@ class RouteTests(unittest.TestCase):
                 self.assertEqual(r.motion(1), root/'earlier/Moon_2/000003.npz')  # photo 15 is key photo 3 of the whole route
                 self.assertEqual(r.motion(3), root/'earlier/Moon_2/000005.npz')
                 self.assertEqual(r.motion(4), root/'own/Back_0/000004.npz')
+                self.assertEqual(r.features(3), record_drives.NEW/'Back_0/000003.npz')
 
 
 class PickedPhotoTests(unittest.TestCase):
@@ -193,12 +194,15 @@ class PickedPhotoTests(unittest.TestCase):
             solve_drives.main(self.root/'out', self.root/'drives', 'none', 'Moon_2', 7)
 
     def test_what_is_known_from_earlier_studies_is_used_again(self):
+        """Only on the road. On the Moon the points of earlier studies were computed with the middle of the photo half a pixel off."""
+        self.assertEqual(Route('Moon_2').features(3), record_drives.NEW/'Moon_2/000003.npz')
         (self.root/'picked').mkdir()
         np.savez(self.root/'picked/Moon_2_rule.npz', keys=[0, 3, 5, 10, 14, 19], enough=record_drives.ENOUGH)
         r = Route('Moon_2_rule')
-        with mock.patch('tools.drift_arms.features', lambda folder, name, k: Path(f'known/{name}/{k}')):
-            self.assertEqual([str(r.features(k)) for k in (2, 3)], ['known/Moon_2/1', 'known/Moon_2/2'])
-        self.assertEqual(r.features(1), self.root/'picked/features/Moon_2/000003.npz')
+        self.assertEqual([r.features(k) for k in range(6)], [self.root/f'picked/features/Moon_2/{n:06}.npz' for n in (0, 3, 5, 10, 14, 19)])
+        with mock.patch.object(Route, 'open', lambda r, name: vars(r).update(name=name, road=True, times=list(range(20)))):
+            np.savez(self.root/'picked/KITTI_06_rule.npz', keys=[0, 4, 15], enough=record_drives.ENOUGH)
+            self.assertEqual(Route('KITTI_06_rule').features(2), Route('KITTI_06').features(15))
         self.assertEqual(r.motion(5), self.root/'picked/motions/Moon_2/000014_000019.npz')
         np.savez(self.root/'picked/Moon_2_rule.npz', keys=[0, 3], enough=.9)
         with self.assertRaises(SystemExit):
