@@ -46,6 +46,8 @@ def main(out, drives, loops, name, seed, workers=4):
         print('already complete', name, seed, tag)
         return
     with np.load(Path(drives)/f'{name}_{seed}.npz') as z:
+        if 'lost' in z.files and int(z['lost']):
+            raise SystemExit(f'{name} seed {seed} lost its path')
         data = {k: z[k] for k in ('own', 'gap', 'idx', 'pix', 'p0', 'v0', 'path')}
         size = unit(z['ground']) if 'ground' in z.files else 1  # drives recorded before this was kept all have 1
     row = solve(data, data['path'], r.camera, [] if tag else loops_of(loops, name, seed), int(workers), lambda text: print(name, seed, text, flush=True), Weights().sized(size))

@@ -21,6 +21,7 @@ import cv2 as cv
 from tools.kitti_dataset import KittiDataset
 from tools.live_view import KITTI, LIVE, LUSNAR, LiveView
 from tools.lunar_run import CENTRED, LEFT, RIGHT
+from tools.relief_run import read
 from tools.stream_replay import SPARE, quiet
 from tools.viewdata import watch
 from visual_slam.keyframe_vo import KeyframeStereoVO
@@ -34,7 +35,7 @@ class Files:
         self.files, self.first = files, first
 
     def __call__(self, i):
-        return [cv.imread(str(f), cv.IMREAD_GRAYSCALE) for f in self.files[i-self.first]]
+        return [read(f) for f in self.files[i-self.first]]
 
 
 def main(name, first, last, method=None):

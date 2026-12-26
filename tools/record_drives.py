@@ -216,11 +216,14 @@ class Route(relief_run.Route):
 
     def followed(self, k):
         """Motion from key photo k to the one before, as its patches tell, or None if too few were found. Asked for only where ASIFT finds none."""
-        a, b = self.keys[k-1:k+1]
-        pair = self.any_photo(a)
-        follower = Follower(self.camera, prepare(*pair), pair[0])
-        for n in range(a+1, b+1):
-            motion, share = follower.look(*self.any_photo(n))
+        step = None
+        for j in range(max(1, k-1), k+1):  # from one key photo earlier on, because the pipeline knows the camera's last step
+            a, b = self.keys[j-1:j+1]
+            pair = self.any_photo(a)
+            follower = Follower(self.camera, prepare(*pair), pair[0], step)
+            for n in range(a+1, b+1):
+                motion, share = follower.look(*self.any_photo(n))
+            step = follower.step
         return motion if share >= SURE else None
 
     def features(self, k):
@@ -413,7 +416,7 @@ def drive(r, file, seed, live='', dense=False):
     if shown:
         shown.view.close()
     new = file.with_suffix('.tmp.npz')
-    np.savez(new, given=np.array(given), final=np.array(window.poses), path=np.array(record.path), **record.arrays(),
+    np.savez(new, given=np.array(given), final=np.array(window.poses), path=np.array(record.path), **(record.arrays() if len(given) > 1 else {}),
              shares=np.array(record.shares), alarms=np.array(record.alarms, int),
              mended=np.array([(a, *n) for a, n in record.mended.items()], int).reshape(-1, 3),
              notes=np.array(window.notes, int).reshape(-1, 5), seconds=np.array(seconds), lost=lost, code=made)

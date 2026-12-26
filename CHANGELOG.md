@@ -6,6 +6,7 @@ Newest first. Git history has the detail.
 - **Step 4c done, global bundle adjustment in the pipeline,** off by default: `live_run ... all`, or `KeyframeStereoVO(window=5, relief=True, every=1, choose=True, whole=...)`. At the end of a drive the whole path, all patches of ground, the loops and the camera's calibration are solved together, then all photos are looked at again. It equals the tested offline path, resumes, and works with the live page.
 - **Final test passed, 6 of 6 marks,** on two drives never used before. Average error after the best fit: KITTI 07 from 1.60 to .69 m, a Moon laboratory from 9.1 to 4.6 cm. All 61 loops on the road were right.
 - **Known weakness:** a single wrong step can go unnoticed. On KITTI 07 a truck crosses in front of the car, and the path is 2.3 m off within one second. In the laboratory two of five runs take a wrong step of 6 to 7 cm on gravel that looks alike everywhere. Published results on KITTI 07 are better than ours. Next step.
+- **Sixth code review:** 6 findings, all in tools and in the live page, all fixed with a test. No result changed. The live page now also shows photos that are only followed, and a photo that cannot be read for a moment no longer costs a whole drive.
 - **Progress page** for long runs, on the own computer only: `python -m tools.progress PLAN.json`.
 
 ## 2026-12-25

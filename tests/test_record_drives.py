@@ -171,6 +171,27 @@ class PickedPhotoTests(unittest.TestCase):
         np.testing.assert_array_equal(some.photo(1)[0], right)
         np.testing.assert_array_equal(some.points(1), picked.points(1))
 
+    def test_the_patches_start_from_the_last_step_as_in_the_pipeline(self):
+        (self.root/'picked').mkdir()
+        np.savez(self.root/'picked/Moon_2_rule.npz', keys=[0, 4, 8], enough=record_drives.ENOUGH)
+        r, steps, Follower = self.picked(), [], record_drives.Follower
+        with mock.patch.object(record_drives, 'Follower', lambda camera, view, photo, step=None: steps.append(step) or Follower(camera, view, photo, step)):
+            motion = r.followed(2)
+        self.assertIsNone(steps[0])
+        self.assertAlmostEqual(steps[1][0, 3], 40*.31/38, delta=.001)
+        self.assertAlmostEqual(motion[0, 3], 160*.31/38, delta=.001)
+
+    def test_a_drive_that_is_lost_at_its_first_step_is_kept_as_lost(self):
+        photos, nothing, file = Route('Moon_2'), self.root/'nothing.npz', self.root/'drives/Moon_2_7.npz'
+        np.savez(nothing, used42=0)
+        with mock.patch('builtins.print'):
+            record_drives.drive(SimpleNamespace(count=3, camera=self.camera, keys=None, photo=photos.photo, motion=lambda k: nothing), file, 7)
+        with np.load(file) as z:
+            self.assertEqual((int(z['lost']), len(z['path']), 'own' in z.files), (1, 1, False))
+        from tools import solve_drives
+        with self.assertRaisesRegex(SystemExit, 'lost its path'):  # it is not solved as if it were whole
+            solve_drives.main(self.root/'out', self.root/'drives', 'none', 'Moon_2', 7)
+
     def test_what_is_known_from_earlier_studies_is_used_again(self):
         (self.root/'picked').mkdir()
         np.savez(self.root/'picked/Moon_2_rule.npz', keys=[0, 3, 5, 10, 14, 19], enough=record_drives.ENOUGH)

@@ -56,7 +56,8 @@ async function show(i) {
   facts([
     ['Features, L and R', `${comma(c[0])}, ${comma(c[1])}`],
     ['Time', `${f.latency.toFixed(2)} s`],
-    ['Finding features', `${s.features.toFixed(2)} s`],
+    ...(s.patches == null ? [] : [['Following the ground', `${s.patches.toFixed(2)} s`]]),
+    ...(s.features == null ? [] : [['Finding features', `${s.features.toFixed(2)} s`]]),
     ...(s.matching == null ? [] : [['Matching', `${s.matching.toFixed(2)} s`], ['Working out motion', `${(s.motion ?? 0).toFixed(2)} s`]]),
     ...(s.loops == null ? [] : [['Looking for old places', `${s.loops.toFixed(2)} s`]]),
     ['Pixel error', f.residual == null ? 'none' : f.residual.toFixed(2)+' px'],

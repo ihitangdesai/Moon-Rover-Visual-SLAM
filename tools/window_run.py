@@ -17,6 +17,7 @@ import numpy as np
 from tools.live_view import LUSNAR, LiveView
 from tools.lunar_run import CENTRED, LEFT, RIGHT
 from tools.recordings import check_settings, photo_times
+from tools.relief_run import read
 from tools.stream_replay import SPARE, quiet
 from tools.viewdata import watch
 from visual_slam.keyframe_vo import KeyframeStereoVO
@@ -70,7 +71,7 @@ def main(out, name, last, live='', workers=8, seed=42, loops='', relief='', whol
     names = sorted(p.name for p in (root/'image0/color').glob('*.png'))
 
     def photo(i):
-        pair = [cv.imread(str(root/k/'color'/names[i]), cv.IMREAD_GRAYSCALE) for k in ('image0', 'image1')]
+        pair = [read(root/k/'color'/names[i]) for k in ('image0', 'image1')]
         return i, int(names[i][:-4]), *pair
     if loops:
         from tools.lunar_score import published_mount
@@ -120,7 +121,8 @@ def main(out, name, last, live='', workers=8, seed=42, loops='', relief='', whol
         new.replace(out/'loops.npz')
     if whole:
         new = out/'whole.tmp.npz'
-        np.savez(new, ids=list(best), path=np.array(list(best.values())), closed=np.array(vo.whole.closed, int).reshape(-1, 2), bent=vo.whole.solved.bent)
+        np.savez(new, ids=list(best), path=np.array(list(best.values())), closed=np.array(vo.whole.closed, int).reshape(-1, 2),
+                 bent=vo.whole.solved.bent if vo.whole.solved else [])  # a drive with a single keyframe leaves nothing to solve
         new.replace(out/'whole.npz')
     vo.close()
     print('done', name, last)

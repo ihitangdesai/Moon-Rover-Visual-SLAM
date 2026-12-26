@@ -1,4 +1,5 @@
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -38,6 +39,27 @@ class LiveViewTests(unittest.TestCase):
                                        stages={}), images)
         view.close()
         return view
+
+    def test_the_page_asks_for_a_time_before_it_shows_it(self):
+        """A photo that is only followed has no time for ASIFT, and the page would stop there."""
+        page = (Path(live_view.__file__).parents[1]/'live/live.js').read_text()
+        shown = [(name, line) for line in page.splitlines() for name in re.findall(r'\bs\.(\w+)\.toFixed', line)]
+        self.assertIn('features', [name for name, _ in shown])
+        for name, line in shown:
+            self.assertIn(f's.{name} == null ? []', line)
+
+    def test_photos_for_the_last_look_are_whole_or_an_error(self):
+        import cv2 as cv
+        from tools.live_run import Files
+        photo = np.random.default_rng(1).integers(0, 255, (20, 30, 3), np.uint8)
+        files = [self.root/f'{side}.png' for side in ('left', 'right')]
+        for f in files:
+            cv.imwrite(str(f), photo)
+        for x, f in zip(Files([files], 5)(5), files):
+            np.testing.assert_array_equal(x, cv.imread(str(f), cv.IMREAD_GRAYSCALE))
+        files[1].write_bytes(files[1].read_bytes()[:40])
+        with self.assertRaises(ValueError):
+            Files([files], 5)(5)
 
     def test_a_continued_run_starts_without_an_error(self):
         import cv2 as cv
