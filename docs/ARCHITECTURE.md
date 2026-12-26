@@ -80,6 +80,7 @@ The estimator never opens a reference file. Rendered depth and IMU are used for 
 - `tools/live_view.py`: the pipeline writes each frame's result to `E:\LuSNAR_results\live`. The local server adds the true path and errors.
   A display fault is reported once and cannot stop a run. `LIVE=0` turns it off for `lunar_run`, as speed tests need.
 - `tools/serve_site.py` listens on this computer only. `web/` is public material. `live/` is private and kept outside it.
+- `tools/progress.py` shows how far a long run is, also on this computer only. It looks at which result files exist and never opens one, so a run that is to be judged stays unseen. Below the run it shows the whole roadmap from `live/roadmap.json`, which a test compares with ROADMAP.md.
 - `web/world.js` (3D map), `run.js` (frames and photo overlays) and `timeline.js` are shared by all pages. No build step.
 - `tools/export_web.py` turns a recorded run into the site's data.
 

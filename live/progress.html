@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Progress</title>
+<style>
+@font-face{font-family:Schola;src:url(/vendor/schola-regular.otf)}
+@font-face{font-family:Schola;src:url(/vendor/schola-bold.otf);font-weight:700}
+:root{color-scheme:dark;--sky:#090908;--ground:#151412;--line:#35322d;--dust:#a39c91;--sun:#f2eee6;--fill:#d98a12;--track:#3b2b12;--alarm:#eb6263}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--sky);color:var(--sun);font:17px/1.5 Schola,"Century Schoolbook",Century,Georgia,serif;font-variant-numeric:lining-nums tabular-nums}
+header,main{max-width:940px;margin:0 auto;padding:0 24px}
+header{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 20px;padding-top:28px}
+h1{margin:0;font-size:27px;line-height:1.2;flex:1 1 auto}
+h2{font-size:20px;line-height:1.3;margin:0 0 2px}
+p{margin:0}
+a{color:var(--sun);text-underline-offset:4px}
+:focus-visible{outline:2px solid var(--sun);outline-offset:3px}
+.quiet{color:var(--dust);font-size:15px}
+#state{display:flex;align-items:center;gap:9px}
+#page>*,#roadmap{margin:26px 0 0}
+#roadmap{padding-top:22px;border-top:1px solid var(--line)}
+#page>.what{margin-top:8px;max-width:70ch}
+#message{padding:12px 16px;background:var(--ground);border:1px solid var(--line);border-radius:4px}
+
+.big{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 22px}
+.big strong{font-size:clamp(60px,12vw,92px);line-height:1;letter-spacing:-.03em}
+.big span{font-size:21px}
+.bars{display:flex;gap:4px;margin-top:14px}
+.bars div{display:grid;gap:7px}
+.meter{display:block;height:12px;border-radius:6px;background:var(--track);overflow:hidden}
+.meter i{display:block;height:100%;border-radius:6px;background:var(--fill);transition:width .6s}
+.meter.thin{height:8px}
+
+#now{padding:18px 20px;background:var(--ground);border:1px solid var(--line);border-radius:4px}
+#now ul{margin:8px 0 0;padding:0;list-style:none;display:grid;gap:9px}
+#now li{display:grid;grid-template-columns:minmax(0,1fr) 220px;align-items:center;gap:4px 20px}
+
+ol{margin:10px 0 0;padding:0;list-style:none}
+.steps li{display:grid;grid-template-columns:22px minmax(0,1fr) 210px 118px;gap:2px 16px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.steps b{display:block;line-height:1.3}
+.steps .count{display:flex;justify-content:space-between;font-size:15px;color:var(--dust);margin-top:5px}
+.steps .when{text-align:right;font-size:15px}
+.waiting b{font-weight:400}
+.icon{width:20px;height:20px;display:block}
+.icon *{fill:none;stroke:var(--dust);stroke-width:2}
+.done .icon path{stroke:var(--fill);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.running .icon circle{stroke:var(--fill)}
+.running .icon .dot{fill:var(--fill);stroke:none;animation:breathe 2s ease-in-out infinite}
+.still .icon *,.ended .icon *{stroke:var(--alarm)}
+@keyframes breathe{50%{opacity:.35}}
+
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;margin-top:10px;width:100%;min-width:560px}
+th{font-weight:400;text-align:left;padding:7px 12px 7px 0}
+thead th{color:var(--dust);font-size:15px}
+td,thead th+th{text-align:center;padding:7px 4px}
+tbody tr{border-top:1px solid var(--line)}
+td .icon{margin:auto}
+
+.road{margin-top:12px}
+.road li{display:grid;grid-template-columns:22px 40px minmax(0,1fr) 190px;gap:2px 14px;align-items:start;padding:10px 0;border-top:1px solid var(--line)}
+.road .icon{margin-top:3px}
+.road b{display:block;line-height:1.4}
+.road .waiting b,.road .later b{font-weight:400}
+.road .running{background:var(--ground);box-shadow:-12px 0 var(--ground),12px 0 var(--ground)}
+.road .when{text-align:right;font-size:15px}
+.stages{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.stages li{border-top:4px solid var(--track);padding-top:8px;font-size:15px;line-height:1.35}
+.stages .passed,.stages .now{border-color:var(--fill)}
+.stages .now b{font-weight:700}
+.stages b{display:block;font-weight:400}
+footer{max-width:940px;margin:30px auto 0;padding:14px 24px 34px;border-top:1px solid var(--line)}
+.unseen{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(max-width:720px){
+  header,main,footer{padding-inline:16px}
+  .steps li{grid-template-columns:22px minmax(0,1fr) auto}
+  .steps .bar{grid-column:2/-1;grid-row:2}
+  .stages{grid-template-columns:1fr}.stages li{border-top:0;border-left:4px solid var(--track);padding:2px 0 2px 12px}
+  #now li{grid-template-columns:1fr}
+  .road li{grid-template-columns:22px 36px minmax(0,1fr)}.road .when{grid-column:3;text-align:left}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Progress</h1>
+  <p id="state" role="status">Asking</p>
+  <a href="#roadmap">Roadmap</a>
+  <a href="http://localhost:8420/live.html">Live view</a>
+</header>
+<main>
+  <div id="page"></div>
+  <section id="roadmap"></section>
+</main>
+<footer class="quiet">
+  <p>This page shows progress only, no results. Nobody looks at them before all repeats are done, so nothing can be adjusted in between. Times are estimates from the parts that are finished.</p>
+  <p id="fresh"></p>
+</footer>
+<script>
+const $ = id => document.getElementById(id), STATE = {done: 'done', running: 'running', waiting: 'waiting'}
+const el = (tag, set = {}, ...inside) => {
+  const e = document.createElement(tag)
+  for (const [k, v] of Object.entries(set)) k === 'style' ? Object.assign(e.style, v) : k in e ? e[k] = v : e.setAttribute(k, v)
+  e.append(...inside.filter(x => x !== null && x !== undefined))
+  return e
+}
+const icon = state => {
+  const box = document.createElement('span')
+  box.innerHTML = `<svg class="icon" viewBox="0 0 20 20" aria-hidden="true">${{done: '<path d="M4 10.5l4 4 8-9"/>', running: '<circle cx="10" cy="10" r="8"/><circle class="dot" cx="10" cy="10" r="4"/>', still: '<path d="M7 5v10M13 5v10"/>',
+    ended: '<path d="M5 5l10 10M15 5L5 15"/>'}[state] || '<circle cx="10" cy="10" r="5" stroke-dasharray="2 2.5"/>'}</svg>`
+  return box.firstChild
+}
+const meter = (share, name, thin) => el('span', {className: thin ? 'meter thin' : 'meter', role: 'progressbar', 'aria-label': name, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(100*share)},
+  el('i', {style: {width: `${100*share}%`}}))
+const clock = t => {
+  const at = new Date(1000*t), day = at.toDateString() === new Date().toDateString() ? '' : at.toLocaleDateString('en-GB', {weekday: 'short'})+' '
+  return day+at.toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit'})
+}
+const span = s => {
+  if (s < 90) return 'about a minute'
+  if (s < 5400) return `about ${Math.round(s/60)} minutes`
+  return `about ${String(Math.round(s/1800)/2).replace('.5', '½')} hours`
+}
+const WORDS = {running: 'Running', still: 'Standing still', finished: 'Finished', ended: 'Ended early'}
+
+function show(s) {
+  $('title').textContent = s.title
+  document.title = `${Math.round(100*s.share)}% ${s.title}`
+  $('state').className = s.state
+  $('state').replaceChildren(icon(s.state === 'finished' ? 'done' : s.state), WORDS[s.state])
+  const left = s.end-s.now, minutes = g => g.steps.reduce((a, x) => a+x.minutes, 0), share = g => g.steps.reduce((a, x) => a+x.minutes*x.share, 0)/minutes(g)
+  const when = {running: `done around ${clock(s.end)}, in ${span(left)}`, still: `needs ${span(left)} more once it goes on`, finished: `done at ${clock(s.end)}`, ended: s.ended}[s.state]
+  const now = s.current, looks = s.groups.flatMap(g => g.steps.filter(x => x.name.startsWith('Look')).flatMap(x => x.parts))
+  const seeds = [...new Set(looks.map(x => x.seed))].sort((a, b) => a-b), drives = [...new Set(looks.map(x => x.name))].sort()
+  $('page').replaceChildren(...[
+    el('p', {className: 'what quiet'}, s.what),
+    s.message ? el('p', {id: 'message'}, s.message) : null,
+    el('section', {'aria-label': 'Everything together'},
+      el('p', {className: 'big'}, el('strong', {}, `${Math.round(100*s.share)}%`), el('span', {}, when)),
+      el('div', {className: 'bars'}, ...s.groups.map(g => el('div', {style: {flex: `${minutes(g)} 1 0`}}, meter(share(g), g.name), el('span', {className: 'quiet'}, g.name))))),
+    now && s.state !== 'ended' ? el('section', {id: 'now'},
+      el('h2', {}, s.state === 'running' ? 'Right now' : 'Next'),
+      el('p', {}, `${now.group}: ${now.name}`, el('span', {className: 'quiet'}, s.state === 'running' ? `  since ${clock(now.since)}` : `  last result at ${clock(s.last)}`)),
+      el('ul', {}, ...now.parts.map(p => el('li', {}, el('span', {}, p.name, el('span', {className: 'quiet'}, [p.more, p.seed && `seed ${p.seed}`].filter(Boolean).map(x => ', '+x).join(''))), meter(p.share, p.name, true))))) : null,
+    ...s.groups.map(g => el('section', {}, el('h2', {}, g.name), el('p', {className: 'quiet'}, g.what),
+      el('ol', {className: 'steps'}, ...g.steps.map(x => el('li', {className: x.state === 'running' && s.state !== 'running' ? s.state : x.state}, icon(x.state === 'running' && s.state !== 'running' ? s.state : x.state),
+        el('div', {}, el('b', {}, x.name), x.what ? el('span', {className: 'quiet'}, x.what) : null),
+        el('div', {className: 'bar'}, meter(x.share, x.name, true), el('p', {className: 'count'}, el('span', {}, `${x.done} of ${x.of} done`), el('span', {}, `${Math.round(100*x.share)}%`))),
+        el('span', {className: 'when'}, x.state === 'done' ? `done ${clock(x.end)}` : s.state === 'running' ? `until ~${clock(x.end)}` : '')))))),
+    el('section', {}, el('h2', {}, `Finished drives: ${looks.filter(x => x.state === 'done').length} of ${looks.length}`),
+      el('p', {className: 'quiet'}, 'Every row is a test drive, every column a repeat with other random numbers.'),
+      el('div', {className: 'scroll'}, el('table', {}, el('thead', {}, el('tr', {}, el('th', {scope: 'col'}, 'Drive'), ...seeds.map(k => el('th', {scope: 'col'}, `seed ${k}`)))),
+        el('tbody', {}, ...drives.map(d => el('tr', {}, el('th', {scope: 'row'}, d), ...seeds.map(k => {
+          const x = looks.find(x => x.name === d && x.seed === k)
+          return el('td', {className: x.state, title: `${d}, seed ${k}: ${STATE[x.state]}`}, icon(x.state), el('span', {className: 'unseen'}, STATE[x.state]))
+        }))))))),
+    s.stages.length ? el('section', {}, el('h2', {}, 'Where this belongs: the seven stages of global BA'), el('ol', {className: 'stages'}, ...s.stages.map(([n, name, state]) =>
+      el('li', {className: state === 'passed' ? 'passed' : state === 'running' ? 'now' : ''}, el('b', {}, `${n}. ${name}`), el('span', {className: 'quiet'}, state))))) : null].filter(Boolean))
+}
+
+const ROAD = {done: 'done', running: 'we are here', waiting: 'to do', later: 'later'}
+let road = null
+async function roadmap(stages) {
+  road ??= await fetch('/roadmap.json', {cache: 'no-store'}).then(x => x.ok ? x.json() : null).catch(() => null)
+  if (!road) return
+  const at = stages.find(x => x[2] === 'running')
+  $('roadmap').replaceChildren(el('h2', {}, `The whole roadmap: ${road.filter(x => x.state === 'done').length} of ${road.length} steps done`),
+    el('p', {className: 'quiet'}, 'The steps differ a lot in size, so this is not a percentage of the time. Dates are rough estimates.'),
+    el('ol', {className: 'road'}, ...road.map(x => el('li', {className: x.state}, icon(x.state), el('span', {className: 'quiet'}, x.step), el('div', {}, el('b', {}, x.name), el('span', {className: 'quiet'}, x.what)),
+      el('span', {className: 'when'}, ROAD[x.state]+(x.state === 'running' && at ? `, stage ${at[0]} of ${stages.length}` : ''), x.when ? el('span', {className: 'quiet', style: {display: 'block'}}, x.when) : null)))))
+}
+
+let seen = 0
+async function ask() {
+  try {
+    const answer = await fetch('/status', {cache: 'no-store'})
+    if (!answer.ok) throw 0
+    const s = await answer.json()
+    show(s)
+    roadmap(s.stages)
+    seen = Date.now()
+  } catch {
+    $('state').className = 'still'
+    $('state').replaceChildren(icon('still'), 'No connection to Linux. The page comes back by itself')
+  }
+  setTimeout(ask, 5000)
+}
+setInterval(() => { if (seen) $('fresh').textContent = `Updated ${Math.max(0, Math.round((Date.now()-seen)/1000))} seconds ago.` }, 1000)
+ask()
+</script>
+</body>
+</html>

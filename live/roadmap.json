@@ -1,0 +1,17 @@
+[
+  {"step": "1", "name": "Lunar baseline", "what": "A first complete drive on simulated Moon photos, to have something to beat.", "state": "done"},
+  {"step": "2a", "name": "Find the rotation error", "what": "Why the path slowly turned away from the true one. Two causes were found.", "state": "done"},
+  {"step": "2b", "name": "Better motion estimation", "what": "Each movement of the camera is measured more exactly.", "state": "done"},
+  {"step": "2c", "name": "Leftover tilt", "what": "One more cause of a slightly tilted path was fixed.", "state": "done"},
+  {"step": "3", "name": "Local map", "what": "The program remembers the ground of the last photos and uses it to correct itself.", "state": "done"},
+  {"step": "4", "name": "Loop closure", "what": "The program notices when it comes back to a known place, and corrects the path.", "state": "done"},
+  {"step": "4b", "name": "Less drift", "what": "Small errors add up more slowly. Passed its test on two Moon drives it had never seen.", "state": "done"},
+  {"step": "4c", "name": "Global BA", "what": "At the end of a drive, the whole path and the ground are corrected together.", "state": "running", "when": "done around 26 to 28 December"},
+  {"step": "C++", "name": "Faster code", "what": "The two slowest parts are written in C++. Used only if the path stays the same.", "state": "waiting", "when": "after global BA"},
+  {"step": "4d", "name": "Reliable on real photos", "what": "Black, blurred or missing photos must not break the drive. Tested in a Moon laboratory, with a drone and on Mount Etna.", "state": "waiting", "when": "expected to start in the first week of January"},
+  {"step": "5", "name": "Relocalization", "what": "After getting lost, the program finds its place again on its own map.", "state": "waiting"},
+  {"step": "6", "name": "Integration", "what": "One command runs everything and also builds a 3D map of the ground.", "state": "waiting"},
+  {"step": "7", "name": "Final validation", "what": "One last test on closed drives, side by side with other well-known programs.", "state": "waiting"},
+  {"step": "8", "name": "Real time", "what": "Fast enough for the computer of a rover, without a graphics card.", "state": "later"},
+  {"step": "9", "name": "Real rover", "what": "Drives with a real rover on Earth.", "state": "later"}
+]
