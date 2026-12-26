@@ -58,6 +58,12 @@ class OneRuleLayer(LoopLayer):
         return far
 
     @staticmethod
+    def _few(points):
+        """With 32 bits, as tools/find_returns.py keeps them. The loops' weights hang on the 8th digit, so while driving, after a break and in the
+        tools the points must be the same."""
+        return LoopLayer._few(np.asarray(points, np.float32))
+
+    @staticmethod
     def _rank(shares):
         """The predicted place counts first. Seen from a place at the limit, an old photo that far away is as good as the nearest one, but loops between
         photos far apart are inexact."""

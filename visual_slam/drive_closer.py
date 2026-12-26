@@ -69,14 +69,15 @@ class DriveCloser:
             return
         self.loops.store(now)
         self.used.append((used[:, :2].astype(np.float32), used[:, 4:6].astype(np.float32)))
-        self.points[len(self.loops.ids)-1] = np.array(now['points'][0], np.float32).reshape(-1, 3)/1000
+        self.points[len(self.loops.ids)-1] = (np.array(now['points'][0], float).reshape(-1, 3)/1000).astype(np.float32)  # rounded last, as OneRuleLayer does
         self.record.add(self.vo.relief, now['images'])
         self._search()
 
-    def frame(self, frame_id, camera):
-        """An ordinary frame. camera: its pose on the window's path."""
+    def frame(self, frame_id, motion):
+        """An ordinary frame. motion: from its camera to the newest keyframe's. It is kept to the last bit, because a further look looks for every
+        patch from there, and rounds: a tiny difference can change what it finds."""
         if self.active:
-            self.between.append((frame_id, len(self.loops.ids)-1, np.linalg.inv(self.vo.relief.poses[-1]) @ camera))
+            self.between.append((frame_id, len(self.loops.ids)-1, motion))
 
     def _search(self):
         """Gives the loop layer the keyframes whose pose is settled by now."""

@@ -255,7 +255,7 @@ class KeyframeStereoVO:
         if self.broken:
             self.segment, self.broken = self.segment+1, False
         if self.whole:
-            self.whole.frame(frame_id, now['camera'])
+            self.whole.frame(frame_id, T)
         return PoseEstimate(
             frame_id, timestamp_ns, 'TRACKING', now['pose'].copy(), np.linalg.inv(reported) @ now['pose'], self.segment, 'Ground patches',
             inliers=round(share*self.follower.good.sum()), inlier_ratio=share, latency_s=time.perf_counter()-start,
@@ -346,7 +346,7 @@ class KeyframeStereoVO:
                 self.whole.add(now, used if len(self.frames) > 1 and self.frames[-2] is key else used[:0])
                 stages['loops'] = time.perf_counter()-mark
         elif self.whole:
-            self.whole.frame(frame_id, now['camera'])
+            self.whole.frame(frame_id, T if key is self.key else np.linalg.inv(self.key['camera']) @ now['camera'])
         # A fixed schedule: parts that start on it, or resume on it, equal one continuous run even after a failure.
         self.key = now if self.count % self.every == 0 else key
         return PoseEstimate(

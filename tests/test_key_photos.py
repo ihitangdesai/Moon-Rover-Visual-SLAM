@@ -3,6 +3,7 @@ from functools import lru_cache
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 import cv2 as cv
 import numpy as np
@@ -12,7 +13,7 @@ from tests.test_loop_opposite import rover
 from tests.test_relief import CAMERA, DOWN, drive, photograph
 from tools.record_drives import bending
 from visual_slam.drive_record import apart, unit
-from visual_slam.key_photos import Follower, at_photos, from_last, taking_part
+from visual_slam.key_photos import ENOUGH, Follower, at_photos, from_last, taking_part
 from visual_slam.keyframe_vo import LIMIT
 from visual_slam.loop_rule import OneRule
 from visual_slam.relief import ALIKE, likeness, prepare
@@ -101,9 +102,10 @@ class PipelineTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         make = lambda **kw: self.moon(every=1, relief=True, choose=True, whole=dict(start=rover(0, 0, 0), folder=folder.name), **kw)
-        vo, total, given, state = make(), np.eye(4), [], None
+        vo, total, given, state, look, followed = make(), np.eye(4), [], None, Follower.look, []
         for k, pair in enumerate(photos):
-            e = vo.push(k, k, *pair)
+            with mock.patch.object(Follower, 'look', lambda *a: followed.append(look(*a)) or followed[-1]):
+                e = vo.push(k, k, *pair)
             total = total if e.increment is None else total @ e.increment
             np.testing.assert_allclose(total, e.pose, atol=1e-12)
             given.append(e)
@@ -113,6 +115,8 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(4 <= len(keys) <= 8, keys)
         self.assertFalse({8, 9} & set(keys))  # standing still
         self.assertLess(max(np.linalg.norm(e.pose[:3, 3]-P[:3, 3]) for e, P in zip(given, true)), .02)
+        for motion, (_, _, kept) in zip([M for M, share in followed if share >= ENOUGH], vo.whole.between, strict=True):
+            np.testing.assert_array_equal(kept, motion)  # to the last bit, see DriveCloser.frame
         only = self.moon(every=1, relief=True)  # the same as if there were no other photos
         for k in keys:
             np.testing.assert_allclose(only.push(k, k, *photos[k]).pose, given[k].pose, atol=1e-9)

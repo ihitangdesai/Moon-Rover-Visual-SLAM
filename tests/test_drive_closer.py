@@ -3,6 +3,7 @@ import importlib.util
 from pathlib import Path
 import shutil
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 import numpy as np
@@ -13,6 +14,7 @@ from tests.test_loop_opposite import rover
 from tests.test_relief import KEYS, drive
 from tests import test_relief_vo
 from tests.test_stream_vo import scene
+from tools.find_returns import ground
 from visual_slam.drive_record import DriveRecord
 from visual_slam.loop_rule import OneRule
 from visual_slam.relief import ReliefWindow, prepare
@@ -54,6 +56,24 @@ class DriveCloserTests(unittest.TestCase):
         self.assertEqual(list(got), list(range(KEYS)))
         np.testing.assert_allclose(np.array(list(got.values())), START @ want.path, atol=1e-9)
         self.assertGreater(np.abs(want.path-record.path).max(), 1e-6)  # it did move
+
+    def test_the_loops_get_the_same_points_as_in_the_tools(self):
+        """To the last bit, also after a break. Rounded in another order they changed every loop's weight in the 8th digit, and the path with it."""
+        _, photos, *_ = drive()
+        folder = self.folder()
+        vo, again = self.whole(folder, every=1), self.whole(folder, every=1)
+        for k, pair in enumerate(photos):
+            vo.push(k, k, *pair)
+        state = self.stored(vo.state())
+        again.restore(state, [(k, k, *photos[k]) for k in state['ids']])
+        want = ground(self.folder(), SimpleNamespace(name='made up', count=KEYS, features=vo.whole.loops.file), vo.seed)
+        for name, x in (('driven', vo), ('continued', again)):
+            x.whole.close()
+            got = x.whole.loops.layer.points
+            self.assertEqual((len(got), len(want)), (KEYS, KEYS))
+            for a, b in zip(got, want):
+                self.assertGreater(len(b), 20)
+                np.testing.assert_array_equal(a, b, name)
 
     def test_photos_between_keyframes_and_resuming(self):
         true, photos, *_ = drive()
