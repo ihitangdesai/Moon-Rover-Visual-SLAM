@@ -12,8 +12,8 @@ The Moon rover comes first. The same system, with one set of settings and nothin
 | 3. Local map and refinement | **Done** (report) | Position improves, not only pixel error |
 | 4. Loop closure | **Done,** off by default. Moon_5 passed only on a second attempt (report) | A real revisit is recognised and the path corrected, with no false loop accepted |
 | 4b. Less drift | **Final test passed:** average error on unseen Moon_6 and Moon_7 87% lower, .165 to .022 m. Built in, off by default (report). Open, moved to step 4c: the missed loop on KITTI 00, and loop closure turns the new, better path slightly | Average error on the Moon at least 20% lower, confirmed on unseen routes, and the missed loop on KITTI 00 found |
-| 4c. Global bundle adjustment | In progress since 2026-12-24, in stages with fixed marks. Stages 1 to 4 of 7 passed, three of them on the second attempt | The whole path and all 3D points are refined together after a loop. Kept only if the error drops, by marks set in its own plan |
-| 4d. Reliable on real photos | To do, after 4c. Needs its own plan (reasons) | Missing, black or blurred photos cause no false step that goes unnoticed: a gap is bridged correctly or reported as lost. Shown with real photos of a rover and a drone. Drives with good photos do not get worse |
+| 4c. Global bundle adjustment | In progress since 2026-12-24, in stages with fixed marks. Stages 1 to 6 of 7 passed, three of them on the second attempt. **Final test passed on the first try:** 57% less error on an unseen road and 50% less on an unseen drive in a Moon laboratory, both against the program without global bundle adjustment | The whole path and all 3D points are refined together after a loop. Kept only if the error drops, by marks set in its own plan |
+| 4d. Reliable on real photos | To do, after 4c. Plan approved on 2026-12-25 (plan, reasons) | Missing, black or blurred photos cause no false step that goes unnoticed: a gap is bridged correctly or reported as lost. Shown with real photos of a rover and a drone. Drives with good photos do not get worse |
 | 5. Relocalization | To do | After a forced loss the drive goes on as a new piece, and the pieces are joined when a known place is seen again. A full turn on the spot is closed too |
 | 6. Integration | To do | One command runs the complete system. It gives the corrected path while driving, not only at the end, and a 3D map of the ground |
 | 7. Final validation | To do | Moon_8 and Moon_9, closed drives of a rover, a drone and a car, then KITTI 10 once. ORB-SLAM3 and BASALT are run by us on the same drives |
@@ -52,7 +52,7 @@ version is used only if the path stays the same within .1 mm on all drives used 
 ## What to beat, with stereo photos only
 | Platform | Test | Best published | Aim |
 |---|---|---|---|
-| Rover, Moon-like | S3LI, 7 real drives on Mount Etna | BASALT finishes all 7, average error 1.05 (unit not printed, presumably % of the length). ORB-SLAM3 finishes 2 ([table III](https://arxiv.org/pdf/2207.06815)) | Finish all 7 with a lower error. The best chance of the four |
+| Rover, Moon-like | S3LI, 7 real drives on Mount Etna | BASALT finishes all 7, average error 1.05% of the way. ORB-SLAM3 finishes 2 ([table III](https://arxiv.org/pdf/2207.06815)). The authors average over the three axes, so these numbers are 1.73 times smaller than the usual error | Finish all 7 with a lower error. The best chance of the four |
 | Drone | EuRoC, 11 flights | Without GPU ORB-SLAM3 [.084 m](https://arxiv.org/pdf/2007.11898), with GPU DROID-SLAM [.024 m](https://arxiv.org/pdf/2108.10869) | Better than ORB-SLAM3 without a GPU |
 | Car | KITTI, hidden roads | SOFT2 [.53%](https://www.cvlibs.net/datasets/kitti/eval_odometry.php) | A good place without a GPU. First place is unlikely |
 | Moon, simulated | LuSNAR | ORB-SLAM3 .044 to .146% of the length on Moon_2 to 5 ([table IX](https://arxiv.org/pdf/2407.06512)) | Lower on the unopened Moon_8 and Moon_9 |
@@ -61,8 +61,8 @@ version is used only if the path stays the same within .1 mm on all drives used 
 | Data | What | Access |
 |---|---|---|
 | LunaPolaris 01 | Moon laboratory, about 30 m. In one comparison every classical feature method [stopped within 38% of the path](https://arxiv.org/pdf/2610.30774) | Here, for practice |
-| LunaPolaris 07 and 10 | Moon laboratory with a low lamp, for other light. Check first whether the rocks are the same as in 01 | Open, CC BY 4.0 |
-| S3LI | Mount Etna, 7 drives of 242 to 1,338 m | Through a form, not for commercial use |
+| LunaPolaris 09 | Moon laboratory with large rocks and one very low lamp. 07 and 10 have the same ground as 01 | Closed until the exam of step 4d. Open licence, CC BY 4.0 |
+| S3LI | Mount Etna, 7 drives of 242 to 1,338 m | Form filled in on 2026-12-25, not for commercial use |
 | EuRoC | Drone, 11 flights | Open, not for commercial use |
 | Devon Island | 10 km through land like the Moon and Mars | Open, licence not stated |
 | Rosario v2, BotanicGarden | Robots on Earth | Rosario v2 open, CC BY 4.0. BotanicGarden 7 of 33 drives open, licence not found |

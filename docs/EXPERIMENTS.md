@@ -2,6 +2,8 @@
 
 Newest first within each group. Short outcomes. The full reports are not in this repository.
 
+The numbers of all steps side by side, in plain words: ALL_NUMBERS.md, kept locally like the reports.
+
 ## Lunar, current pipeline
 | Study | Outcome |
 |---|---|
