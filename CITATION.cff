@@ -1,0 +1,8 @@
+cff-version: 1.2.0
+message: "If you refer to this work, please cite it as below."
+type: software
+title: "Moon Rover Visual SLAM"
+authors:
+  - family-names: Desai
+    given-names: Hitang
+repository-code: "https://github.com/ihitangdesai/Moon-Rover-Visual-SLAM"
